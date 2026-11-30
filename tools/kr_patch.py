@@ -372,8 +372,11 @@ def patch_legends(r, en_rom):
         script_en = en[bank * 0x4000 + (legend[9] | legend[10] << 8) - 0x4000:][:24]
         assert script_en[:3] == b"\x6a\x47\x4c" and script_en[5] == 0x83, f"{name}: legend script"
         species, level = script_en[6], script_en[13]
-        obj = objs + 2  # object_const_def starts at 2
         r.free.setdefault(bank, bank * 0x4000 + 0x4000 - free_tail(r.d, bank) + 16)
+        events = bytearray(r.d[ev:ev + size])
+        if objs + 1 > MAX_MAP_OBJECTS:
+            events, objs = item_ball_to_hidden(r, name, bank, events, objs)
+        obj = objs + 2  # object_const_def starts at 2
         cry = r.alloc(f"{name}: legend cry text", bank, lambda org: kr_text(r, [LEGEND_CRY[species]]))
         script = r.alloc(f"{name}: legend script", bank, lambda org: asm([
             0x6B,                         # faceplayer
@@ -389,10 +392,42 @@ def patch_legends(r, en_rom):
             "fled:", 0x60, 0x91,          # reloadmapafterbattle / end
         ], org))
         legend[9:11] = bytes(lo_hi(script))
-        events = bytearray(r.d[ev:ev + size])
-        events[size - 13 * objs - 1] += 1
+        events[len(events) - 13 * objs - 1] += 1
         new_ev = r.alloc(f"{name}: events + legend", bank, lambda org: bytes(events + legend))
         r.put(f"{name}: events pointer", at + 9, r.d[at + 9:at + 11], lo_hi(new_ev))
+
+
+MAX_MAP_OBJECTS = 14   # ReadObjectEvents copies into wMap2Object..wMap15Object; a 15th object lands in wObjectMasks and never shows
+OBJECTTYPE_ITEMBALL, BGEVENT_ITEM = 1, 7
+
+
+def item_ball_to_hidden(r, name, bank, events, objs):
+    """Ilex Forest already has 14 objects, so the appended Celebi was the 15th and never appeared (user report 11-26,
+    reproduced on the report save at the shrine). Its item ball (Revive) becomes a hidden item on the same tile with the
+    same event flag (already picked stays picked): the ball object is dropped and a BGEVENT_ITEM bg_event is added."""
+    e = 2
+    e += 1 + 5 * events[e]                     # warps
+    e += 1 + 8 * events[e]                     # coord events
+    nbg = e
+    e += 1 + 5 * events[e]                     # bg events
+    first = e + 1
+    for i in range(objs):
+        o = first + 13 * i
+        if events[o + 7] & 0x0F == OBJECTTYPE_ITEMBALL:
+            break
+    else:
+        raise AssertionError(f"{name}: too many objects and no item ball to move")
+    assert i == objs - 1, f"{name}: item ball is not the last object (later object numbers would shift)"
+    ball = events[o:o + 13]
+    item = r.d[bank * 0x4000 + (ball[9] | ball[10] << 8) - 0x4000]           # itemball: item, quantity
+    data = r.alloc(f"{name}: hidden item (was item ball)", bank, lambda org: bytes([ball[11], ball[12], item]))
+    bg = bytes([ball[1] - 4, ball[2] - 4, BGEVENT_ITEM, *lo_hi(data)])         # object y/x are stored +4
+    r.log.append(f"{name}: item ball {item:02x} at {ball[2] - 4},{ball[1] - 4} -> hidden item (object limit)")
+    out = events[:o] + events[o + 13:]
+    out[nbg] += 1
+    out = out[:first - 1] + bg + out[first - 1:]
+    out[first - 1 + 5] -= 1                    # object count (moved 5 bytes by the new bg event)
+    return out, objs - 1
 
 
 def free_tail(d, bank):
@@ -900,7 +935,10 @@ def patch_fossil_gift(r):
              0x08, *lo_hi(orig)]                       # iffalse original script (all three caught)
     for k, sp in enumerate(FOSSILS[:-1]):
         items += [0x06, sp, ("abs", f"f{k}")]          # ifequal species, .fk
-    for k, sp in enumerate(FOSSILS):
+    # the last species has no ifequal: its block must come first, right after the ifequals (it used to be the
+    # Omanyte block, so with Omanyte and Kabuto caught Omanyte came again and Aerodactyl never — user report 11-26)
+    order = [len(FOSSILS) - 1] + list(range(len(FOSSILS) - 1))
+    for k, sp in ((k, FOSSILS[k]) for k in order):
         items += [f"f{k}:", 0x48, 0x4D, *lo_hi(texts[sp]), 0x55,   # opentext / writetext / promptbutton
                   0x2D, sp, FOSSIL_LEVEL, 0x00, 0x00,               # givepoke species, level
                   0x4A, 0x91]                                       # closetext / end
