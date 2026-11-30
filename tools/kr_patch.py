@@ -91,7 +91,7 @@ SHINY_SPDSPC = 0xAA
 BASESTATS_LEN = 7
 
 # free space: (file offset of first usable byte, end) at the zero tail of each bank
-FREE = {0x03: 0xFA00, 0x05: 0x17800, 0x0D: 0x37FA0, 0x0F: 0x3FF10}  # 0x0D: the last 106 bytes of the battle-effects bank are zero (gold and silver)
+FREE = {0x03: 0xFA00, 0x05: 0x17800, 0x0D: 0x37FA0, 0x0F: 0x3FF10, 0x25: 0x97DD0}  # 0x25: EnterMap bank, zero after 0x97DC0 (0x97DA7- used); 0x0D: the last 106 bytes of the battle-effects bank are zero (gold and silver)
 
 
 def lo_hi(v):
@@ -213,6 +213,26 @@ def patch_breed_dvs(r):
     # drop the jump; c is set again right after (254 same species / 128).
     off = r.find("breed dvs", "CD ?? ?? 0E FF CA ?? ?? FA ?? ?? 47 FA ?? ?? B8 0E FE")
     r.put("breed: shiny parents compatible", off + 5, r.d[off + 5:off + 8], [])
+
+
+def patch_egg_fast(r):
+    # Day-Care egg on every map change (user decision 11-30, every mod version: entering a building or moving to another map,
+    # instead of the step rolls — 4% per ~128 steps for two mons caught by the player, i.e. every pair here).
+    # EnterMap: call SetUpFiveStepWildEncounterCooldown -> EggOnMapChange (free end of the same bank): the same call, then
+    # unless the entry is a reload (CONTINUE $F2, RELOADMAP $F3, LINKRETURN $F8, SUBMENU $FA — battle/menu/save load),
+    # a compatible pair turns into an egg the same way DayCareStep does (res MONS_COMPATIBLE_F / set HAS_EGG_F of wDayCareMan).
+    # The step rolls stay as they were.
+    off = r.find("enter map", "AF EA ?? ?? EA ?? ?? CD ?? ?? 3E ?? 21 ?? ?? CF CD ?? ?? F0 ?? FE F7")
+    cooldown = r.d[off + 8] | r.d[off + 9] << 8
+    h_entry = r.d[off + 20]
+    man = r.find("daycare egg flags", "B8 D0 21 ?? ?? CB AE CB F6")
+    wdaycareman = r.d[man + 3] | r.d[man + 4] << 8
+    code = lambda org: asm([0xCD, *lo_hi(cooldown), 0xF0, h_entry,
+                            0xFE, 0xF2, ("jr", 0x28, "ret"), 0xFE, 0xF3, ("jr", 0x28, "ret"),
+                            0xFE, 0xF8, ("jr", 0x28, "ret"), 0xFE, 0xFA, ("jr", 0x28, "ret"),
+                            0x21, *lo_hi(wdaycareman), 0xCB, 0x6E, 0xC8, 0xCB, 0xAE, 0xCB, 0xF6, "ret:", 0xC9], org)
+    egg = r.alloc("EggOnMapChange", off // 0x4000, code)
+    r.put("egg: on map change", off + 7, r.d[off + 7:off + 10], [0xCD, *lo_hi(egg)])
 
 
 def patch_sure_hit(r):
@@ -1117,6 +1137,7 @@ def main():
     r = Rom(data)
     patch_shiny(r)
     patch_breed_dvs(r)
+    patch_egg_fast(r)
     patch_exp(r)
     patch_sure_hit(r)
     wild_start = patch_wild_src(r, en_rom, en_sym, version, args.repo)
