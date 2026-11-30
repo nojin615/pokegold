@@ -6,7 +6,9 @@
 #   the ROMs by tools/make_titles.py, not in git) + device frame photos if present (web/frames/*.webp,
 #   owner's photos, not in git) -> /srv/pokegold/web, tools/web_server.py -> /srv/pokegold/
 #   save + backups stay in /srv/pokegold/data (never touched here); files no longer used stay on the server
-#   scp to <file>.new -> mv in one go -> restart pokegold-web -> compare sha256 with local
+#   only files whose sha256 differs from the server copy are sent, one at a time: scp to <file>.new -> mv right away
+#   (at most one .new on the server at a time; a failure deletes it — trap), leftover *.new from older runs are removed first
+#   -> restart pokegold-web -> compare sha256 with local
 # --setup (first time only): create /srv/pokegold, the pokegold-web systemd unit (127.0.0.1:8789)
 #   and append the pokemon. site to /etc/caddy/Caddyfile with the same basicauth line as agent_town
 #   (Caddyfile is backed up, validated, and restored if validation fails)
@@ -100,12 +102,29 @@ REMOTE
 fi
 
 for pr in "${PAIRS[@]}"; do [ -f "${pr%%|*}" ] || { echo "missing: ${pr%%|*} (title files: python -X utf8 tools/make_titles.py)"; exit 1; }; done
-ssh "${O[@]}" "$H" "mkdir -p /srv/pokegold/web/mgba /srv/pokegold/web/roms /srv/pokegold/web/frames /srv/pokegold/web/title $(find web/ejs -type d | sed 's|^web/|/srv/pokegold/web/|' | xargs)"
-for pr in "${PAIRS[@]}"; do scp "${O[@]}" -q "${pr%%|*}" "$H:/srv/pokegold/web/${pr#*|}.new"; done
-scp "${O[@]}" -q tools/web_server.py "$H:/srv/pokegold/web_server.py.new"
-R=$(ssh "${O[@]}" "$H" "cd /srv/pokegold && shopt -s nullglob && for f in web/*.new web/*/*.new web/ejs/*/*.new web/ejs/*/*/*.new web/ejs/*/*/*/*.new web_server.py.new; do mv \"\$f\" \"\${f%.new}\"; done \
-  && sudo systemctl restart pokegold-web && sleep 2 && systemctl is-active pokegold-web \
-  && cd web && sha256sum *.* mgba/* roms/* title/* && find ejs -type f -exec sha256sum {} + && { ls frames/* >/dev/null 2>&1 && sha256sum frames/* || true; } && cd .. && sha256sum web_server.py")
+ssh "${O[@]}" "$H" "mkdir -p /srv/pokegold/web/mgba /srv/pokegold/web/roms /srv/pokegold/web/frames /srv/pokegold/web/title $(find web/ejs -type d | sed 's|^web/|/srv/pokegold/web/|' | xargs) \
+  && find /srv/pokegold -name '*.new' -type f -delete"
+# server sha256 list (names relative to web/, plus web_server.py) — also used for the check at the end
+SUMS='cd /srv/pokegold/web && { sha256sum *.* mgba/* roms/* title/* 2>/dev/null; find ejs -type f -exec sha256sum {} +; { ls frames/* >/dev/null 2>&1 && sha256sum frames/*; }; cd .. && sha256sum web_server.py; } || true'
+REMOTE_SUMS=$(ssh "${O[@]}" "$H" "$SUMS")
+CUR=""   # the .new on the server right now (removed if the run stops before its mv)
+cleanup() { if [ -n "$CUR" ]; then ssh "${O[@]}" "$H" "rm -f '$CUR'" || true; echo "stopped: removed $CUR on the server"; fi; }
+trap cleanup EXIT
+up() {  # local file, absolute path on the server
+  CUR="$2.new"
+  scp "${O[@]}" -q "$1" "$H:$CUR"
+  ssh "${O[@]}" "$H" "mv '$CUR' '$2'"
+  CUR=""
+}
+sent=0
+for pr in "${PAIRS[@]}" "tools/web_server.py|web_server.py"; do
+  f=${pr%%|*}; name=${pr#*|}
+  [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$(echo "$REMOTE_SUMS" | grep " $name\$" | cut -d' ' -f1)" ] && continue
+  if [ "$name" = web_server.py ]; then up "$f" /srv/pokegold/web_server.py; else up "$f" "/srv/pokegold/web/$name"; fi
+  echo "sent: $name"; sent=$((sent + 1))
+done
+echo "changed files sent: $sent"
+R=$(ssh "${O[@]}" "$H" "sudo systemctl restart pokegold-web && sleep 2 && systemctl is-active pokegold-web && $SUMS")
 echo "$R"
 ok=1
 for pr in "${PAIRS[@]}" "tools/web_server.py|web_server.py"; do
