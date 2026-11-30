@@ -58,7 +58,7 @@ UNG_DESC = ["풀숲에서 쓰면 배회하는", "전설의 포켓몬이 나온�
 ELM_UNG = ["공박사『", TX_PLAYER, "군!", TX_LINE, "챔피언이 되었다며?", TX_PARA, "축하 선물로 내가 연구하던",
            TX_LINE, "웅취를 주마!"]
 ELM_UNG_AFTER = ["공박사『풀숲에서 웅취를 쓰면", TX_LINE, "아직 돌아다니는 전설의", TX_CONT, "포켓몬이 바로 나타날 거야!"]
-UNG_USE = ["웅취를 가득 풍겼다!"]
+UNG_USE = ["오박사의 웅취를", TX_LINE, "잔뜩 풍겼다!"]   # 3세대 판 문구에 맞춤(사용자 결정 11-30)
 UNG_NONE = ["웅취에 끌려오는", TX_LINE, "포켓몬이 없다"]
 UNG_NOT_HERE = ["여기서는 웅취를", TX_LINE, "쓸 수 없다"]
 # fossil Pokémon gift (user decision 2026-11-24: get them without trading, from the start) — Ruins of Alph research center
@@ -913,6 +913,45 @@ def patch_ungchwi(r):
 RUINS_RESEARCH_CENTER = (3, 28)                     # constants/map_constants.asm (DUNGEONS group)
 
 
+def patch_roam_love(r):
+    """Roaming legends (BATTLETYPE_ROAMING — 웅취 and chance meetings) are infatuated and stop fleeing, as in the 3rd-generation
+    mods (user decision 11-30): TryEnemyFlee's head (ld a,[wBattleMode] / dec a / jr nz,.Stay) calls a routine that, in a roaming
+    battle, sets SUBSTATUS_IN_LOVE on the enemy (the original Attract check then skips half its turns) and returns nz (stay)."""
+    roam = r.find("roam love: CheckEncounterRoamMon", "E6 03 28 28 3D 21 ?? ?? 4F 06 00 3E 07 CD ?? ?? 7A BE 20 18 23 7B BE 20 13 "
+                                                      "2B 2B 2B 2A EA ?? ?? 7E EA ?? ?? 3E 05 EA ?? ?? E1 37 C9")
+    btype = r.d[roam + 39] | r.d[roam + 40] << 8
+    brk = r.find("BreakAttraction", "21 ?? ?? CB BE 21 ?? ?? CB BE C9")
+    enemy_sub1 = r.d[brk + 6] | r.d[brk + 7] << 8
+    flee = r.find("TryEnemyFlee", "FA ?? ?? 3D 20 ?? FA ?? ?? CB 7F 20 ?? FA ?? ?? A7 20 ?? FA ?? ?? E6 27 20 ??")
+    mode = r.d[flee + 1] | r.d[flee + 2] << 8
+    new = r.alloc("roam love", 0x0F, lambda org: asm([
+        0xFA, *lo_hi(btype), 0xFE, 0x05, ("jr", 0x20, "normal"),     # BATTLETYPE_ROAMING?
+        0x21, *lo_hi(enemy_sub1), 0xCB, 0xFE, 0xF6, 0x01, 0xC9,       # set SUBSTATUS_IN_LOVE / or 1 (nz) / ret
+        "normal:", 0xFA, *lo_hi(mode), 0x3D, 0xC9,                    # original: ld a,[wBattleMode] / dec a
+    ], org))
+    r.put("roam love: TryEnemyFlee head", flee, r.d[flee:flee + 4], [0xCD, *lo_hi(new)])
+
+
+HAPPINESS_START = 220   # user decision 11-30: every new Pokémon starts at 220 so the next level-up can evolve by friendship
+
+
+def patch_happiness(r):
+    """Every way a Pokémon is made starts its friendship at HAPPINESS_START (gift/trade/egg data, party and box, wild mon
+    (caught keeps it), hatching (120), Friend Ball (200))."""
+    h = HAPPINESS_START
+    for name, pat, at, old in (
+            ("party gift", "13 13 13 13 3E 46 12 13 AF 12", 4, 0x46),
+            ("party", "05 20 FA E1 3E 46 12 13 AF 12", 4, 0x46),
+            ("box", "05 20 FA 3E 46 12 13 AF 12 13 12", 3, 0x46),
+            ("party slot", "CD ?? ?? 36 46 FA ?? ?? FE ?? 20", 3, 0x46),
+            ("wild mon", "38 ?? 3E 46 EA ?? ?? FA", 2, 0x46),
+            ("hatch", "C2 ?? ?? 36 78 D5", 3, 0x78),
+            ("friend ball", "CD ?? ?? 3E C8 77 21", 3, 0xC8),
+            ("friend ball box", "FE A4 20 05 3E C8 EA", 4, 0xC8)):
+        off = r.find(f"happiness: {name}", pat)
+        r.put(f"happiness {h}: {name}", off + at + 1, [old], [h])
+
+
 def patch_fossil_gift(r):
     """The wandering scientist in the Ruins of Alph research center gives the fossil Pokémon not caught yet
     (Omanyte, Kabuto, Aerodactyl, one per talk, Lv FOSSIL_LEVEL) — in Gold/Silver they came only by trade.
@@ -1090,6 +1129,8 @@ def main():
     patch_even_fish_tree(r)
     patch_elm_trade_evo(r)
     patch_ungchwi(r)
+    patch_roam_love(r)
+    patch_happiness(r)
     patch_fossil_gift(r)
     patch_evo_mart(r)
     patch_route29_starters(r)
