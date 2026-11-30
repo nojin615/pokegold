@@ -9,6 +9,7 @@ Patches:
 - shiny: wild (forced-shiny branch for every wild battle; Unown retries stay normal so a locked
   I/V letter cannot loop forever), roaming init, gift mons (party and box), day-care eggs.
   Shiny DVs = random Atk with the shiny bit, Def/Spd/Spc 10 (genders stay mixed).
+- breeding: the day-care's 'same Def/Spc DVs never breed' check is dropped (all shiny parents share those DVs).
 - exp all: participants get full exp (no even split), alive non-egg non-participants get half.
 
 New routines go into the zero-filled tail of the bank that calls them.
@@ -203,6 +204,15 @@ def patch_shiny(r):
         0x21, *lo_hi(KR["wEggMonDVs"]), 0x7E, 0xE6, 0xF0, 0xF6, 0x2A, 0x22, 0x36, SHINY_SPDSPC,
         0x21, *lo_hi(KR["wStringBuffer1"]), 0xC9]))
     r.put("egg: shiny", off + 9, [0x21, 0x36, 0xD0], [0xCD, *lo_hi(egg_shiny)])
+
+
+def patch_breed_dvs(r):
+    # CheckBreedmonCompatibility .compute: call .CheckDVs / ld c,255 / jp z,.done — parents whose Def DV and low 3 Spc DV
+    # bits match never breed (255 = incompatible in DayCare_InitBreeding). Every shiny mon here has Def 10 / Spc 10
+    # (patch_shiny), so no two caught mons could ever make an egg (user report 11-30: Ditto + Clefairy, no egg) —
+    # drop the jump; c is set again right after (254 same species / 128).
+    off = r.find("breed dvs", "CD ?? ?? 0E FF CA ?? ?? FA ?? ?? 47 FA ?? ?? B8 0E FE")
+    r.put("breed: shiny parents compatible", off + 5, r.d[off + 5:off + 8], [])
 
 
 def patch_sure_hit(r):
@@ -1029,6 +1039,7 @@ def main():
     en_rom, en_sym = args.en_rom or f"{stem}.gbc", args.en_sym or f"{stem}.sym"
     r = Rom(data)
     patch_shiny(r)
+    patch_breed_dvs(r)
     patch_exp(r)
     patch_sure_hit(r)
     wild_start = patch_wild_src(r, en_rom, en_sym, version, args.repo)
