@@ -498,15 +498,19 @@ def patch_catch(r):
 
 # ---- mod parity (user request 2026-11-17): evolution item shop, like the 3rd/4th-generation mods ----
 EVO_MART_ITEMS = [0x16, 0x18, 0x17, 0x22, 0x08, 0xA9,   # Fire, Water, Thunder, Leaf, Moon, Sun stones
-                  0x52, 0x8F, 0x97, 0xAC]               # King's Rock, Metal Coat, Dragon Scale, Up-Grade
+                  0x52, 0x8F, 0x97, 0xAC,               # King's Rock, Metal Coat, Dragon Scale, Up-Grade
+                  0xC0]                                 # TM02 Headbutt (user 12-01: Headbutt TM for sale in the games where trees shake)
 
 
 def patch_evo_mart(r):
-    """Goldenrod Dept. Store 4F (vitamins) sells evolution items instead. The longer list goes to free space in the
-    marts' bank and the Marts pointer is moved; the Moon Stone gets a price (it is 0 in the original)."""
-    off = r.find("evo mart: 4F list", "05 1B 1C 1D 1F 1A FF")
-    bank, ga = off // 0x4000, gb_addr(off)
-    ptr = r.find("evo mart: pointer", f"{ga & 0xFF:02X} {ga >> 8:02X} ?? {ga >> 8:02X}")  # MartGoldenrod5F1 follows
+    """Goldenrod Dept. Store 3F (X items) sells evolution items and TM02 Headbutt instead (user 12-01: "not the vitamins like
+    Taurine - turn the one-off stat boosters like X Accuracy into the evolution items", "I don't use those one-off items";
+    until v2.3.13 it replaced 4F vitamins, which are back). The longer list goes to free space in the marts' bank and the
+    Marts pointer is moved; the Moon Stone gets a price (it is 0 in the original)."""
+    off = r.find("evo mart: 3F list", "07 34 35 33 31 2C 29 21 FF")   # X Speed/Special/Defend/Attack, Dire Hit, Guard Spec, X Accuracy
+    v4 = r.find("evo mart: 4F list", "05 1B 1C 1D 1F 1A FF")
+    bank, ga, g4 = off // 0x4000, gb_addr(off), gb_addr(v4)
+    ptr = r.find("evo mart: pointer", f"{ga & 0xFF:02X} {ga >> 8:02X} {g4 & 0xFF:02X} {g4 >> 8:02X}")  # MartGoldenrod4F follows
     lst = bytes([len(EVO_MART_ITEMS), *EVO_MART_ITEMS, 0xFF])
     new = r.alloc("evo mart: list", bank, lambda org: lst)
     r.put("evo mart: pointer", ptr, r.d[ptr:ptr + 2], lo_hi(new))
