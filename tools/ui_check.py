@@ -4,7 +4,7 @@ Serves web/ locally (tools/web_server.py) and opens play.html for one game of ea
 DS diamond) as a phone browser and as the Android app would (window.PokeApp stub; the app's GB/GBA WebView has no
 cross-origin isolation, so those run on EmulatorJS), upright and sideways, on two phone sizes. For each it checks:
 - the bug key, the note line (filled with a sample text), every button, the screen box: inside the viewport
-- the bug key and the note line do not overlap each other or any button
+- the bug key and the note line do not overlap each other or any button; the app's time·battery corner (#clock) overlaps none of them
 - the bug report dialog (with a tall full-screen capture in the app) fits the viewport and its send key is visible,
   also with the keyboard up (viewport height cut to 520)
 - app0: the app's WebView can still be 0×0 when the page first lays out (HeartGold report 2026-11-18: white screen,
@@ -61,12 +61,19 @@ def check(pg, w, h, name, out):
     pg.evaluate("document.querySelector('#msg').textContent = '서버에 연결되지 않아 이 기기에만 저장했어요'")
     msg = pg.eval_on_selector("#msg", RECT)
     keys = pg.eval_on_selector_all("#dev [data-k], #homeKey, #speedKey", f"es => es.map({RECT})")
+    clock = pg.eval_on_selector("#clock", RECT) if pg.query_selector("#clock") else None   # app only: time·battery corner
     screen = pg.eval_on_selector("#screenbox", RECT) if pg.query_selector("#screenbox") else None
-    for label, r in [("bug key", bug), ("note", msg), ("screen", screen)] + [(f"button {i}", k) for i, k in enumerate(keys)]:
+    for label, r in [("bug key", bug), ("note", msg), ("screen", screen), ("clock", clock)] + [(f"button {i}", k) for i, k in enumerate(keys)]:
         if r and not inside(r, w, h):
             fails.append(f"{label} outside the screen {[round(x) for x in r]}")
     if bug and msg and overlap(bug, msg):
         fails.append("bug key and note overlap")
+    for label, r in (("bug key", bug), ("note", msg)):
+        if clock and r and overlap(clock, r):
+            fails.append(f"clock and {label} overlap")
+    for i, k in enumerate(keys):
+        if clock and k and overlap(clock, k):
+            fails.append(f"clock on button {i}")
     for i, k in enumerate(keys):
         if k and bug and overlap(bug, k):
             fails.append(f"bug key on button {i}")

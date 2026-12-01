@@ -159,6 +159,14 @@
     #bugCancel { background: #3a3d44; color: #eee; }
     #bugNote { font-size: 12px; color: #aaa; min-height: 16px; }
     body.preview #bugBtn { display: none; }
+    /* inside the Android app the phone's status bar is hidden: current time and battery in the bottom-right corner (user 12-01 — '하루종일 하게되더라고') */
+    #clock { display: none; position: fixed; right: calc(env(safe-area-inset-right, 0px) + 24px); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); z-index: 10000;
+             font: 600 12px/1 system-ui, sans-serif; padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35);
+             background: rgba(20,20,24,.55); color: #fff; pointer-events: none; white-space: nowrap; }
+    html.inapp #clock { display: block; }
+    /* upright: the bottom row has the game-select and speed keys — one row above them, at the right edge */
+    @media (orientation: portrait) { html.inapp #clock { right: calc(env(safe-area-inset-right, 0px) + 10px); bottom: calc(env(safe-area-inset-bottom, 0px) + 50px); } }
+    html.inapp body.preview #clock { display: none; }
     /* EmulatorJS's own notices (e.g. 'Fast-Forward.') — the speed key already shows the speed */
     #ejs .ejs_message { display: none !important; }
     /* app mode (Android app draws the DS screens under this page): no page background, the screen box is a hole */
@@ -177,6 +185,7 @@
   </div>
   <div id="msg"></div>
   <button id="bugBtn" type="button">버그 신고</button>
+  <div id="clock" aria-hidden="true"></div>
   <div id="bugDlg"><div class="box">
     <img id="bugImg" alt="지금 화면">
     <textarea id="bugText" maxlength="500" placeholder="무엇이 이상한가요? 짧게 적어 주세요"></textarea>
@@ -901,6 +910,17 @@
       } catch (e) { $('#bugNote').textContent = '보내지 못했어요. 잠시 뒤 다시 눌러 주세요'; }
     }
     $('#bugBtn').addEventListener('click', openBug);
+    // app: current time (24h) + battery (WebView Battery API; without it, time only) — every 15 s and on battery change
+    if (window.PokeApp) {
+      let bat = null;
+      const tick = () => {
+        const d = new Date(), t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        $('#clock').textContent = bat ? `${t} · ${bat.charging ? '⚡' : '🔋'}${Math.round(bat.level * 100)}%` : t;
+      };
+      tick();
+      setInterval(tick, 15000);
+      if (navigator.getBattery) navigator.getBattery().then((b) => { bat = b; b.addEventListener('levelchange', tick); b.addEventListener('chargingchange', tick); tick(); }).catch(() => {});
+    }
     // Android app WebView may not report the camera hole as a safe area: keep the button under the status-bar band there
     $('#bugCancel').addEventListener('click', closeBug);
     $('#bugSend').addEventListener('click', sendBug);
