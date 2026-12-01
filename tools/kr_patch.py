@@ -57,6 +57,7 @@ UNG_NAME = "웅취"
 UNG_DESC = ["풀숲에서 쓰면 배회하는", "전설의 포켓몬이 나온다"]
 ELM_UNG = ["공박사『", TX_PLAYER, "군!", TX_LINE, "챔피언이 되었다며?", TX_PARA, "축하 선물로 내가 연구하던",
            TX_LINE, "웅취를 주마!"]
+ELM_TICKET_TAIL = ["통신 진화를 하고 싶은 포켓몬이", TX_LINE, "있으면 나를 다시 찾아와!"]   # 승선 티켓 대사 끝(사용자 신고 12-01)
 ELM_UNG_AFTER = ["공박사『풀숲에서 웅취를 쓰면", TX_LINE, "아직 돌아다니는 전설의", TX_CONT, "포켓몬이 바로 나타날 거야!"]
 UNG_USE = ["오박사의 웅취를", TX_LINE, "잔뜩 풍겼다!"]   # 3세대 판 문구에 맞춤(사용자 결정 11-30)
 UNG_NONE = ["웅취에 끌려오는", TX_LINE, "포켓몬이 없다"]
@@ -829,6 +830,13 @@ def patch_elm_trade_evo(r):
         0x9E, UNG_ITEM, 0x01,                        # verbosegiveitem 웅취
         0x4D, *lo_hi(ung_after), 0x54, 0x4A, 0x91,   # writetext / waitbutton / closetext / end
         "evo:",
+        # after the ending the S.S. Ticket comes first (user report 12-01: Elm offered trade evolution straight away, so the
+        # ticket was never handed over): ticket not yet given and EVENT_BEAT_ELITE_FOUR (0x44) set -> the usual talk
+        0x31, 0x24, 0x00,                            # checkevent EVENT_GOT_SS_TICKET_FROM_ELM
+        0x09, ("abs", "evo2"),                       # iftrue .evo2
+        0x31, 0x44, 0x00,                            # checkevent EVENT_BEAT_ELITE_FOUR
+        0x09, ("abs", "no"),                         # iftrue .no (gives the ticket)
+        "evo2:",
         0x34, ENGINE_RISINGBADGE, 0x00,              # checkflag ENGINE_RISINGBADGE
         0x08, ("abs", "no"),                         # iffalse .no
         0x48, 0x4D, *lo_hi(ask),                     # opentext / writetext (evolve one?)
@@ -845,6 +853,17 @@ def patch_elm_trade_evo(r):
         "yes:", 0x7B, 0x91,                          # reloadmap / end
     ], org))
     r.put("Elm: trade evolution", elm, r.d[elm:elm + 5], [0x04, bank, *lo_hi(script)])
+    # ElmGiveTicketScript: writetext / promptbutton / verbosegiveitem S_S_TICKET / setevent EVENT_GOT_SS_TICKET_FROM_ELM /
+    # writetext Text2 / waitbutton — Text2 gets 'come back for trade evolution' at its end (a copy in the same bank)
+    give = r.find("ElmGiveTicketScript", "4D ?? ?? 55 9E 44 01 33 24 00 4D ?? ?? 54")
+    assert give // 0x4000 == bank
+    t2 = bank * 0x4000 + (r.d[give + 11] | r.d[give + 12] << 8) - 0x4000
+    i = t2 + 1                                       # after TX_START: Hangul is 2 bytes (lead 0x01-0x0F), the rest 1
+    while r.d[i] != TX_DONE:
+        i += 2 if 0x01 <= r.d[i] <= 0x0F else 1
+    tail = kr_text(r, ELM_TICKET_TAIL)
+    text = alloc_tail(r, "Elm: ticket text + trade evolution", bank, lambda org: bytes(r.d[t2:i]) + bytes([TX_PARA]) + tail[1:])
+    r.put("Elm: ticket text", give + 11, r.d[give + 11:give + 13], lo_hi(text))
 
 
 SQUIRTBOTTLE = 0xAF
