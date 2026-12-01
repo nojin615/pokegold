@@ -36,6 +36,11 @@ DEF WILD_BODY_ROW EQU 4     ; 이 맵 출현: 7 body lines on rows 4, 6, ... 16 
 DEF MARK_TILE   EQU $60     ; '■' before a caught species (the Emerald guide marks them with a red square)
 DEF NEXT_CHAR   EQU $59     ; kr_guide.py NEXT
 DEF NUM_SPECIES EQU 251
+DEF DIGIT_0     EQU $F6     ; '0' (single-byte charmap, '0'..'9' in a row)
+DEF COLON_TILE  EQU $9C     ; ':'
+DEF TIME_ROW    EQU 5       ; 시간·요일: '지금 <요일> <시:분>' on row 5
+DEF TIME_MENU_ROW EQU 9     ; four choices on rows 9, 11, 13, 15
+DEF TIME_CHOICES  EQU 4
 
 DEF wGuideSkip    EQU wStringBuffer1
 DEF wGuideSpecies EQU wStringBuffer1 + 1
@@ -213,7 +218,144 @@ OpenPage:                              ; a = page
 	ld l, a
 	jp hl
 .pages
-	dw PageWild, PageLegends, PageGoal, PageDex, PageTown
+	dw PageWild, PageLegends, PageGoal, PageDex, PageTown, PageTime
+
+; 시간·요일 (user 12-01): the in-game weekday and time, and four choices — 아침(7시) / 낮(12시) / 밤(22시) keep the weekday and
+; set that hour (minutes 0), 요일 바꾸기 moves to the next weekday and keeps the time. Through the game's clock setting:
+; wStringBuffer2 = weekday, hour, minute, second -> InitTime (the device clock stays). The field colours follow at the next map draw.
+PageTime:
+	ld c, 0
+.redraw
+	push bc
+	call UpdateTime
+	ld de, TxtTimeTitle
+	call FrameTitle
+	hlcoord 3, TIME_ROW
+	ld de, TxtTimeNow
+	call PlaceString
+	call GetWeekday
+	add a
+	ld e, a
+	ld d, 0
+	ld hl, TimeDays
+	add hl, de
+	ld a, [hli]
+	ld d, [hl]
+	ld e, a
+	hlcoord 7, TIME_ROW
+	call PlaceString
+	hlcoord 13, TIME_ROW
+	ldh a, [hHours]
+	call PutNum2
+	ld [hl], COLON_TILE
+	inc hl
+	ldh a, [hMinutes]
+	call PutNum2
+	hlcoord CURSOR_COL + 2, TIME_MENU_ROW
+	ld de, TxtTimeItems
+	call PlaceString
+	pop bc
+	push bc
+	call TimeCursorAddr
+	ld [hl], CURSOR_TILE
+	call WaitBGMap
+	pop bc
+.key
+	push bc
+	call JoyTextDelay
+	pop bc
+	ldh a, [hJoyPressed]
+	bit 1, a
+	ret nz
+	bit 0, a
+	jr nz, .act
+	bit 6, a
+	jr nz, .up
+	bit 7, a
+	jr z, .key
+	inc c
+	ld a, c
+	cp TIME_CHOICES
+	jr c, .redraw
+	ld c, 0
+	jr .redraw
+.up
+	ld a, c
+	and a
+	jr nz, .dec
+	ld c, TIME_CHOICES
+.dec
+	dec c
+	jr .redraw
+.act
+	push bc
+	call UpdateTime
+	call GetWeekday
+	pop bc
+	push bc
+	ld [wStringBuffer2], a
+	ld a, c
+	cp TIME_CHOICES - 1
+	jr z, .day
+	ld e, a
+	ld d, 0
+	ld hl, TimeHours
+	add hl, de
+	ld a, [hl]
+	ld [wStringBuffer2 + 1], a
+	xor a
+	ld [wStringBuffer2 + 2], a
+	ld [wStringBuffer2 + 3], a
+	jr .set
+.day
+	ld a, [wStringBuffer2]
+	inc a
+	cp 7
+	jr c, .day_ok
+	xor a
+.day_ok
+	ld [wStringBuffer2], a
+	ldh a, [hHours]
+	ld [wStringBuffer2 + 1], a
+	ldh a, [hMinutes]
+	ld [wStringBuffer2 + 2], a
+	ldh a, [hSeconds]
+	ld [wStringBuffer2 + 3], a
+.set
+	call InitTime
+	pop bc
+	jp .redraw
+
+TimeCursorAddr:                        ; c = choice -> hl (column 2 of row 9 + 2 c)
+	hlcoord CURSOR_COL, TIME_MENU_ROW
+	ld de, SCREEN_W * 2
+	ld a, c
+.next
+	and a
+	ret z
+	add hl, de
+	dec a
+	jr .next
+
+PutNum2:                               ; a = 0..99 -> two digit tiles at hl, hl += 2
+	ld b, -1
+.tens
+	inc b
+	sub 10
+	jr nc, .tens
+	add 10 + DIGIT_0
+	push af
+	ld a, b
+	add DIGIT_0
+	ld [hli], a
+	pop af
+	ld [hli], a
+	ret
+
+TimeHours:
+	db 7, 12, 22
+TimeDays:
+	dw TxtDay0, TxtDay1, TxtDay2, TxtDay3, TxtDay4, TxtDay5, TxtDay6
 
 ; hl = draw routine (c = screen, returns carry when there are more screens after it)
 Pager:

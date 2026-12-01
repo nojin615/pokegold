@@ -13,6 +13,9 @@
   the place name of this ROM's landmark table), '불탄 탑 사건 뒤' before EVENT_RELEASED_THE_BEASTS.
 - 다음 목표: GOALS below in story order — the first one whose event flag / badge bit is not set is shown.
 - 도감 안내: species not caught yet with where to get them (tools/kr_guide_data.py docstring).
+- 시간·요일 (user 12-01 — mod feature 'change the in-game time and weekday', in the guide menu): shows the in-game weekday and
+  time; 아침(7시)·낮(12시)·밤(22시) or the next weekday set through the game's own clock setting (InitTime) — the device clock
+  stays, only the game's offsets change.
 - Other facts (Korean RAM, constants, places, sources): tools/kr_guide_data.py.
 - tools/kr_guide/guide.asm is assembled with rgbasm/rgblink in the pokegold-build Docker image; its two
   sections are copied into the free tail of bank 4 and into GUIDE_BANK, then three START menu spots are
@@ -134,6 +137,16 @@ def find_symbols(d):
     tods = {_ops(d, k, 1)[0] for k in _find_all(d, "fa ?? ?? 01 0e 00 cd")}
     assert len(tods) == 1, f"wTimeOfDay: {tods}"
     s["wTimeOfDay"] = tods.pop()
+    # 시간·요일 page: the original clock setting (home/time.asm InitTimeOfDay / InitDayOfWeek / InitTime in a row —
+    # wStringBuffer2 = weekday, hour, minute, second -> _InitTime sets the wStart* offsets) and GetWeekday (wCurDay mod 7)
+    o = _one(d, "InitTimeOfDay", "af ea ?? ?? 3e 00 ea ?? ?? 18 ??")
+    s["wStringBuffer2"] = _ops(d, o, 2)[0]
+    w = o + 11                                                 # InitDayOfWeek
+    assert d[w] == 0xCD and d[w + 18:w + 20] == b"\x18\x00" and d[w + 20] == 0x3E and d[w + 25] == 0xCF, "InitDayOfWeek / InitTime"
+    s["UpdateTime"] = _ops(d, w, 1)[0]
+    s["hHours"], s["hMinutes"], s["hSeconds"] = (0xFF00 | d[w + k] for k in (4, 9, 14))
+    s["InitTime"] = w + 20
+    s["GetWeekday"] = _one(d, "GetWeekday", "fa ?? ?? d6 07 30 fc c6 07 c9")
     return s, {"items": items, "items_ref": ref[0], "pack_site": pack, "exit_site": tail + 5}
 
 
@@ -666,7 +679,18 @@ def build_data(f, enc, wild_banks):
     lines.append("DexStrings:\n" + "\n".join(f"\tdw {label(dex[sp])}" for sp in range(1, 252)))
     texts = {
         "TxtGuideTitle": "공략",
-        "TxtMenuItems": "이 맵 출현\n전설과 환상\n다음 목표\n도감 안내\n마을 소개",
+        "TxtMenuItems": "이 맵 출현\n전설과 환상\n다음 목표\n도감 안내\n마을 소개\n시간·요일",
+        "TxtTimeTitle": "시간·요일",
+        "TxtTimeNow": "지금",
+        "TxtTimeItems": "아침으로 (7시)\n낮으로 (12시)\n밤으로 (22시)\n요일 바꾸기 (다음 날)",
+        "TxtDay0": "일요일",
+        "TxtDay1": "월요일",
+        "TxtDay2": "화요일",
+        "TxtDay3": "수요일",
+        "TxtDay4": "목요일",
+        "TxtDay5": "금요일",
+        "TxtDay6": "토요일",
+
         "TxtTownTitle": "마을 소개",
         "TxtNoTown": "이곳에는 소개할\n사람이 없다",
         "TxtWildTitle": "이 맵 출현",
@@ -679,7 +703,7 @@ def build_data(f, enc, wild_banks):
         "TxtDexAll": "모두 잡았다!",
     }
     released = f.flag("event", "EVENT_RELEASED_THE_BEASTS")
-    out = ["DEF NUM_PAGES EQU 5", f"DEF RELEASED_ADDR EQU ${released[0]:04X}", f"DEF RELEASED_MASK EQU ${released[1]:02X}"]
+    out = ["DEF NUM_PAGES EQU 6", f"DEF RELEASED_ADDR EQU ${released[0]:04X}", f"DEF RELEASED_MASK EQU ${released[1]:02X}"]
     out += [f"{k}:\n{db(enc(v) + bytes([0x50]))}" for k, v in texts.items()]
     wild_index, wild_data, used_banks, counts = build_wild(f, names, enc, wild_banks)
     out += [wild_index] + lines + strings
