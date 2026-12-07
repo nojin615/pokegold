@@ -273,9 +273,8 @@ class Facts:
         self.ram = {k: D.find_ram(self.en, bytes(d), self.sym[k][1]) for k in RAM}
         self.species = D.species_names(self.repo)
         self.maps = D.map_table(self.repo)
-        self.trees, self.tree_sets = D.tree_species(self.repo)
+        self.trees, self.rock = D.tree_species(self.repo, d, self.maps)
         names = set(self.species) | {lm for _, _, lm, _ in self.maps.values()} | {f for *_, f in self.maps.values()}
-        names |= {f"GROUP_{m}" for m, _ in self.trees} | {f"MAP_{m}" for m, _ in self.trees}
         names |= {c for (k, c), _ in GOALS} | {"EVENT_RELEASED_THE_BEASTS", "NUM_LANDMARKS"}
         self.legends = D.legends(self.repo, LEGEND_ORDER)
         names |= {f for *_, f in self.legends}
@@ -319,9 +318,9 @@ def dex_strings(f, names, enc):
             offer(sp, (g, n), 0, "")
         for s in fish.get(f.fishgroup_of.get((g, n)), ()):
             offer(sid[s], (g, n), 1, "낚시")
-    for mc, sps in f.trees:
-        for s in sps:
-            offer(sid[s], (f.C[f"GROUP_{mc}"], f.C[f"MAP_{mc}"]), 2, "박치기")
+    for mapid, sps in f.trees:
+        for sp in sps:
+            offer(sp, mapid, 2, "박치기")
     for mname, cmd, s, _ in D.map_scripts(f.repo):
         if mname in D.NOT_A_SOURCE or s in D.ROAMERS or s not in sid:
             continue
@@ -342,7 +341,7 @@ def dex_strings(f, names, enc):
     for a, outs in evos.items():
         for b in outs:
             pre.setdefault(b, a)
-    rock = {sid[s] for s in f.tree_sets.get("TREEMON_SET_ROCK", ())}
+    rock = f.rock
     roam = {sid[s] for s in D.ROAMERS}
     # obtainable in this game: a direct source, or evolve an obtainable one, or breed an obtainable evolution
     can = set(best) | rock | roam

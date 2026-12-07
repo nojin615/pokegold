@@ -9,7 +9,8 @@
 - Map -> landmark (place name) and fishing group: data/maps/maps.asm; landmark names: the Korean ROM's own
   Landmarks table (found from the English table's x/y bytes).
 - 도감 안내 sources, per species: wild grass/water (the Korean tables), fishing (data/wild/fish.asm by the map's
-  fishing group, maps that have a water table), headbutt trees (treemon_maps/treemons), gifts and static
+  fishing group, maps that have a water table), headbutt trees (the Korean ROM's TreeMonMaps / TreeMons, maps with a
+  headbutt tree block — tree_species), gifts and static
   encounters in map scripts (givepoke/giveegg/loadwildmon), in-game trades (trade NPC_TRADE_*), roaming,
   rock smash, evolution (English ROM EvosAttacks) and breeding. The earliest place (lowest landmark id, the
   order of the game's region map) is shown.
@@ -200,28 +201,95 @@ def fish_species(repo):
     return out
 
 
-def tree_species(repo):
-    """[(MAP_CONST, set of SPECIES)] for headbutt trees"""
-    maps = re.findall(r"^\s*treemon_map (\w+),\s*(\w+)", (repo / "data/wild/treemon_maps.asm").read_text(encoding="utf-8"), re.M)
-    text = (repo / "data/wild/treemons.asm").read_text(encoding="utf-8")
-    sets = re.findall(r"^\s*dw (TreeMonSet_\w+)", text, re.M)
-    blocks, cur, last_label = {}, [], False
-    for line in text.splitlines():
-        m = re.match(r"(TreeMonSet_\w+):", line)
+TREE_ENCOUNTER = ("AF EA ?? ?? EA ?? ?? 21 ( ?? ?? ) CD ?? ?? 30 ?? CD ( ?? ?? ) 30 ?? CD ( ?? ?? ) 30 ?? "   # TreeMonEncounter
+                  "3E ?? EA ?? ?? 3E 01 EA ?? ?? C9 AF EA ?? ?? C9 "                                           # … .no_battle
+                  "AF EA ?? ?? EA ?? ?? 21 ( ?? ?? ) CD ?? ?? 30 ?? CD ?? ?? 30 ??")                           # RockMonEncounter head
+
+
+def tree_layout(d):
+    """File offsets of the headbutt / Rock Smash code and data in a Korean ROM (engine/events/treemons.asm), found from
+    TreeMonEncounter + RockMonEncounter (operands masked, one match): maps = TreeMonMaps, rock_maps = RockMonMaps,
+    sets = {set number: offset of its common table} (TreeMons pointers), get_mon = GetTreeMon, rock_roll = RockMonEncounter's
+    40 percent roll (ld a,10 … jr nc), select = SelectTreeMon (address, from the call after the roll)"""
+    rx = b"".join(t.encode() if t in "()" else b"." if t == "??" else re.escape(bytes([int(t, 16)])) for t in TREE_ENCOUNTER.split())
+    hits = list(re.finditer(rx, bytes(d), re.S))
+    assert len(hits) == 1, f"TreeMonEncounter: {len(hits)} matches"
+    h = hits[0]
+    bank = h.start() // 0x4000
+    off = lambda g: bank * 0x4000 + (g[0] | g[1] << 8) - 0x4000
+    get_mons = off(h.group(2))
+    assert d[get_mons + 10] == 0x21 and d[get_mons + 19] == 0xC9, "GetTreeMons"
+    table = off(d[get_mons + 11:get_mons + 13])
+    assert d[get_mons] == 0xFE, "GetTreeMons: cp NUM_TREEMON_SETS - 2"
+    sets = {k: off(d[table + 2 * k:table + 2 * k + 2]) for k in range(d[get_mons + 1] + 2)}
+    roll = h.end()
+    assert d[roll + 9] == 0xCD, "RockMonEncounter: call SelectTreeMon"
+    return dict(maps=off(h.group(1)), rock_maps=off(h.group(4)), sets=sets, get_mon=off(h.group(3)), rock_roll=roll,
+                select=d[roll + 10] | d[roll + 11] << 8)
+
+
+def tree_list(d, o):
+    """[(chance, species, level)] of the TreeMons table at o, and the offset after its -1"""
+    out = []
+    while d[o] != 0xFF:
+        out.append(tuple(d[o:o + 3]))
+        o += 3
+    return out, o + 1
+
+
+def tree_map_rows(d, o):
+    """[(offset of the set byte, group, number, set)] of a treemon_map list"""
+    out = []
+    while d[o] != 0xFF:
+        out.append((o + 2, d[o], d[o + 1], d[o + 2]))
+        o += 3
+    return out
+
+
+def headbutt_maps(repo):
+    """{MapName: number of blocks with a headbutt tree} — maps whose block data (maps/*.blk through data/maps/blocks.asm)
+    uses a block with a COLL_HEADBUTT_TREE quarter (data/tilesets/*_collision.asm of the map's tileset). A map in
+    TreeMonMaps without such a block has no tree to shake (Route 45, Goldenrod City …)"""
+    coll = {}
+    for f in (repo / "data/tilesets").glob("*_collision.asm"):
+        rows = re.findall(r"^\s*tilecoll ([^;]+?)\s*(?:;.*)?$", f.read_text(encoding="utf-8"), re.M)
+        coll["TILESET_" + f.name[:-len("_collision.asm")].upper()] = {
+            i for i, row in enumerate(rows) if "HEADBUTT_TREE" in [x.strip() for x in row.split(",")]}
+    blk, labels = {}, []
+    for line in (repo / "data/maps/blocks.asm").read_text(encoding="utf-8").splitlines():
+        m = re.match(r"(\w+)_Blocks:", line)
         if m:
-            cur = cur if last_label else []
-            cur.append(m.group(1))
-            blocks[m.group(1)] = blocks.get(m.group(1), set())
-            last_label = True
-            continue
-        m = re.match(r"\s*db \d+,\s*(\w+),\s*\d+", line)
+            labels.append(m.group(1))
+        m = re.match(r'\s*INCBIN "(maps/[^"]+)"', line)
         if m:
-            last_label = False
-            for lb in cur:
-                blocks[lb].add(m.group(1))
-    set_names = ["TREEMON_SET_" + s[len("TreeMonSet_"):].upper() for s in sets]
-    by_set = {sn: blocks[s] for sn, s in zip(set_names, sets)}
-    return [(mc, by_set[st]) for mc, st in maps], by_set
+            blk.update({lb: m.group(1) for lb in labels})
+            labels = []
+    out = {}
+    for m in re.finditer(r"^\s+map (\w+), (\w+),", (repo / "data/maps/maps.asm").read_text(encoding="utf-8"), re.M):
+        name, ts = m.groups()
+        n = sum(1 for b in (repo / blk[name]).read_bytes() if b in coll.get(ts, ())) if name in blk else 0
+        if n:
+            out[name] = n
+    return out
+
+
+def tree_species(repo, d, maps):
+    """([((group, number), [species id])], {Rock Smash species id}) — what the ROM `d` gives (kr_patch.patch_trees already
+    applied: every tree of a map gives the map's set's common table, one species as likely as another), for the maps that
+    have a headbutt tree (headbutt_maps). Read from the ROM, not the source: the Korean tables are the version's own.
+    A map with trees must be in TreeMonMaps with a set that has a table, else its trees would be empty"""
+    lay = tree_layout(d)
+    by_id = {(g, n): st for _, g, n, st in tree_map_rows(d, lay["maps"])}
+    out = []
+    for name in headbutt_maps(repo):
+        g, n = maps[name][:2]
+        st = by_id.get((g, n))
+        assert st in lay["sets"] and 0 < st < len(lay["sets"]) - 2, f"{name}: headbutt trees but no tree set"
+        out.append(((g, n), list(dict.fromkeys(sp for _, sp, _ in tree_list(d, lay["sets"][st])[0]))))
+    rock = set()
+    for _, _, _, st in tree_map_rows(d, lay["rock_maps"]):
+        rock |= {sp for _, sp, _ in tree_list(d, lay["sets"][st])[0]}
+    return out, rock
 
 
 def contest_species(repo):

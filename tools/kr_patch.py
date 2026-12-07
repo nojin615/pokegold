@@ -37,6 +37,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import kr_guide_data as D
 from kr_guide import NEXT, charmap, mon_names, patch_guide
 
 # Korean text box codes (read from the Korean ROM's own texts: Elm, Lugia, Ho-Oh)
@@ -849,6 +850,50 @@ def patch_even_fish_tree(r):
     r.put("even bug contest", bc, r.d[bc:bc + 21], [0xC3, *lo_hi(t)])
 
 
+TREE_FILL_SET = 1                                # TREEMON_SET_FOREST: the set given to the maps whose trees were always empty
+
+
+def patch_trees(r):
+    """Headbutt and Rock Smash always give a Pokémon (user decision 2026-12-07: "박치기/바위깨기 만남 100%로 하고, 모든 나무에서
+    피콘, 헤라크로스등 드문 나무에 나오는 포켓몬들이 나오도록 해", "빈 나무가 없게 해").
+    - GetTreeMon jumps straight to SelectTreeMon with the set's first table: no tree score (bad / good / rare tree by the
+      tile and the trainer ID: 10 / 50 / 80 percent) and no second table.
+    - each set's two tables (common, rare) become the same list: the species of both, each once (this ROM's own tables, so
+      Gold and Silver differ) — SelectTreeMon already picks every species of a list evenly (patch_even_fish_tree).
+    - maps listed with a set that has no table (TREEMON_SET_NONE, TREEMON_SET_CITY — GetTreeMons returned nothing, the
+      tree was always empty) get the forest set. The NONE / CITY label's own table (콘팡·캐이시·도나리·코일) is not used:
+      the game never read it, and the user was told these trees get the forest list.
+    - RockMonEncounter: the 40 percent roll is removed (maps without a Rock Smash table stay without encounters).
+    Night sleep of the tree Pokémon (LoadEnemyMon.TreeMon) is unchanged (not chosen by the user).
+    Maps with headbutt trees are all in TreeMonMaps (kr_guide_data.tree_species checks it when the guide is built)."""
+    lay = D.tree_layout(r.d)
+    sets = sorted(k for k, o in lay["sets"].items() if 0 < k < len(lay["sets"]) - 2)
+    rock = {st for _, _, _, st in D.tree_map_rows(r.d, lay["rock_maps"])}
+    for st in sets:
+        if st in rock:
+            continue                                                 # one table only (TreeMonSet_Rock)
+        o = lay["sets"][st]
+        common, o2 = D.tree_list(r.d, o)
+        rare, end = D.tree_list(r.d, o2)
+        level = {}
+        for _, sp, lv in common + rare:
+            assert level.setdefault(sp, lv) == lv, f"tree set {st}: species {sp} at two levels"
+        one = b"".join(bytes([100 // len(level), sp, lv]) for sp, lv in level.items()) + b"\xff"
+        r.put(f"tree set {st}: both tables = {len(level)} species {list(level)}", o, r.d[o:end], one * 2)
+    filled = 0
+    for at, g, n, st in D.tree_map_rows(r.d, lay["maps"]):
+        if st not in sets:
+            r.put(f"tree map {g}.{n}: set {st} -> {TREE_FILL_SET}", at, [st], [TREE_FILL_SET])
+            filled += 1
+    assert TREE_FILL_SET in sets and TREE_FILL_SET not in rock and filled == 13, filled
+    gm = lay["get_mon"]
+    assert r.d[gm] == 0xE5 and r.d[gm + 1] == 0xCD and r.d[gm + 4] == 0xE1, "GetTreeMon: push hl / call GetTreeScore / pop hl"
+    r.put("trees always", gm, r.d[gm:gm + 5], [0xC3, *lo_hi(lay["select"])])            # jp SelectTreeMon
+    roll = lay["rock_roll"]
+    assert r.d[roll:roll + 2] == bytes([0x3E, 10]) and r.d[roll + 2] == 0xCD and r.d[roll + 5:roll + 8] == bytes([0xFE, 4, 0x30]), "rock roll"
+    r.put("rocks always", roll, r.d[roll:roll + 9], [])                                 # ld a,10 / call RandomRange / cp 4 / jr nc → nop
+
+
 def patch_trade_evo_levelup(r):
     """Trade evolutions happen on level-up (user decision 2026-12-07: "그냥 레벨업하면 조건에 따라 바로 진화", "진화도구가 필요한경우
     지니고 레벨업하면 되고, 사천왕 클리어랑은 상관이 없게 해", "2는 야도킹 우선이지") — from the start of the game, the held item is
@@ -1200,6 +1245,7 @@ def main():
     patch_catch(r)
     patch_even_odds(r)
     patch_even_fish_tree(r)
+    patch_trees(r)
     patch_trade_evo_levelup(r)
     patch_elm_ungchwi(r)
     patch_ungchwi(r)
