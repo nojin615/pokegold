@@ -1,0 +1,2 @@
+c53172aed8a7728baf793f7a25c1dc103e89878119d36a3c953cfb1477ba2d9e pokegold_kr.gbc
+032395a77497b9521f39daddedaddaac0f36470319d05f85de3bf85a47948bff pokesilver_kr.gbc

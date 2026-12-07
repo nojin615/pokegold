@@ -12,6 +12,14 @@
 # --setup (first time only): create /srv/pokegold, the pokegold-web systemd unit (127.0.0.1:8789)
 #   and append the pokemon. site to /etc/caddy/Caddyfile with the same basicauth line as agent_town
 #   (Caddyfile is backed up, validated, and restored if validation fails)
+# Checks before anything is sent (user 2026-12-07, after a deploy picked up work in progress):
+#   - no uncommitted or untracked file under web/ or tools/ — everything kr_patch.py reads lives in tools/ (kr_guide.py,
+#     kr_guide_data.py, kr_guide/, kr_charset.py ...), so the whole folder is checked, not a list of names
+#   - the Gold/Silver ROMs built here must have the sha256 written in tools/expect_sha.txt ("<sha256> <file name>" per line,
+#     committed together with the change, from the build that passed the tests). A missing or empty file, a missing line or
+#     a different hash stops the deploy: without the expected value there is no way to tell the tested build from another
+#     one (the English builds pokegold.gbc / pokesilver.gbc and their .sym are build inputs outside git)
+#   DEPLOY_CHECK_ONLY=1 runs these checks and the build, then stops before the server is touched
 # Run from anywhere: bash tools/deploy_ec2.sh [--setup]
 # Key = env SSAFY_SCHEDULE_KEY, host = POKEGOLD_SSH (default ubuntu@3.35.233.70)
 set -euo pipefail
@@ -53,11 +61,20 @@ for g in yellow gold silver ruby sapphire firered leafgreen emerald; do  # DS(di
   PAIRS+=("web/title/$g.png|title/$g.png" "web/title/$g.m4a|title/$g.m4a")
 done
 for f in web/frames/*.webp; do [ -f "$f" ] && PAIRS+=("$f|frames/$(basename "$f")"); done
-if [ -n "$(git status --porcelain -- web tools/web_server.py tools/kr_patch.py)" ]; then
-  echo "uncommitted changes, not deploying:"; git status --short -- web tools/web_server.py tools/kr_patch.py; exit 1
+if [ -n "$(git status --porcelain -- web tools)" ]; then
+  echo "uncommitted changes, not deploying:"; git status --short -- web tools; exit 1
 fi
 python -X utf8 tools/kr_patch.py --base .build/kr/baserom_kr.gbc --out .build/kr/pokegold_kr.gbc
 python -X utf8 tools/kr_patch.py --base .build/kr/baserom_kr_silver.gbc --out .build/kr/pokesilver_kr.gbc
+# the ROMs just built must be the tested ones (tools/expect_sha.txt)
+[ -s tools/expect_sha.txt ] || { echo "tools/expect_sha.txt is missing or empty, not deploying"; exit 1; }
+for f in pokegold_kr.gbc pokesilver_kr.gbc; do
+  want=$(awk -v f="$f" '$2 == f { print $1 }' tools/expect_sha.txt)
+  got=$(sha256sum ".build/kr/$f" | cut -d' ' -f1)
+  [ -n "$want" ] && [ "$want" = "$got" ] || { echo "built ROM differs from the tested one, not deploying: $f built $got, expected ${want:-<no line>}"; exit 1; }
+done
+echo "built ROMs match tools/expect_sha.txt"
+if [ "${DEPLOY_CHECK_ONLY:-0}" != 0 ]; then echo "DEPLOY_CHECK_ONLY: checks passed, nothing sent"; exit 0; fi
 
 if [ "${1:-}" = "--setup" ]; then
   ssh "${O[@]}" "$H" bash -s -- "$SITE" "$PORT" <<'REMOTE'
