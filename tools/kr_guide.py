@@ -665,6 +665,13 @@ def build_data(f, enc, wild_banks):
         struct = f.ram["wRoamMon1MapGroup"] - 2 + ROAM_STRUCT * k
         lines.append(f"\tdb 1\n\tdw {label(names[sid[sp]][0])}, ${struct:04X}\n\tdb 0")
     lines.append("\tdb $FF")
+    # where a roaming beast is now: the place name of every map with grass (roaming maps are routes with grass). The page used
+    # to read the name out of the WildIndex record, whose shape changed with the table screen — garbage on the screen while a
+    # beast was roaming (user report 2026-12-07)
+    lines.append("RoamPlaces:")
+    for g, n in sorted({(g, n) for g, n, *_ in f.grass_lv}):
+        lines.append(f"\tdb ${g:02X}, ${n:02X}, 0\n\tdw {label(f.place[f.landmark_of[(g, n)]])}")
+    lines.append("\tdb $FF")
     # 다음 목표
     lines.append("GoalTable:")
     for (kind, name), text in GOALS:

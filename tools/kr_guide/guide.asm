@@ -690,10 +690,10 @@ LegendLine:
 	ld a, [hli]
 	ld b, a
 	ld c, [hl]
-	call FindWild
+	ld hl, RoamPlaces                  ; db group, number, 0 / dw place name (FindIn's record shape)
+	call FindIn
 	ret c
-	ld de, 8
-	add hl, de
+	inc hl
 	ld a, [hli]
 	ld d, [hl]
 	ld e, a
