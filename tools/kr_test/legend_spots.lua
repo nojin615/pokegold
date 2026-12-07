@@ -6,6 +6,11 @@
 local OUT = os.getenv("OUT")
 local GROUP, MAP = tonumber(os.getenv("GROUP")), tonumber(os.getenv("MAP"))
 local MODE = os.getenv("MODE") or "talk"
+-- FLAG_AT·FLAG_BIT: 파티를 쓸 때 함께 켤 이벤트 플래그(사천왕 클리어 — 세레비는 그 뒤에만 나온다), BATTLE: wBattleMode 주소
+-- → OUT/battle.txt에 `battle=0|1`(말을 건 뒤 야생 전투가 열렸는가)
+local FLAG_AT, FLAG_BIT = tonumber(os.getenv("FLAG_AT") or "", 16), tonumber(os.getenv("FLAG_BIT") or "", 16)
+local BATTLE = tonumber(os.getenv("BATTLE") or "", 16)
+local fought = 0
 local K = C.GBA_KEY
 local arrived, there, n = nil, nil, 0
 local held = {}
@@ -24,6 +29,7 @@ local function write()
   -- 중요도구: 웅취 0x19, 은빛날개 0x47, 무지개빛날개 0xB2(루기아·칠색조는 날개를 가졌을 때만 나타난다)
   emu:write8(0xD694, 3); emu:write8(0xD695, 0x19); emu:write8(0xD696, 0x47); emu:write8(0xD697, 0xB2); emu:write8(0xD698, 0xFF)
   emu:write8(0xDE17, 0xF3); emu:write8(0xDE18, 40)
+  if FLAG_AT then emu:write8(FLAG_AT, emu:read8(FLAG_AT) | FLAG_BIT) end
   cave()
 end
 local seq = { {60, "B"}, {120, "B"}, {200, "WRITE"}, {260, "START"}, {300, "DOWN"}, {340, "A"}, {440, "RIGHT"}, {500, "RIGHT"},
@@ -59,5 +65,9 @@ callbacks:add("frame", function()
   if u == 160 then press("UP", f, MODE == "walk" and 12 or 4) end
   if MODE == "talk" and u >= 220 and u <= 1000 and (u - 220) % 70 == 0 then press("A", f) end
   if u >= 180 and u % 30 == 0 then n = n + 1; emu:screenshot(string.format("%s%03d.png", OUT, n)) end
-  if u >= 1500 then os.exit(0) end
+  if BATTLE and u > 220 and emu:read8(BATTLE) ~= 0 then fought = 1 end
+  if u >= 1500 then
+    if BATTLE then local lg = io.open(OUT .. "battle.txt", "w"); lg:write("battle=" .. fought .. "\n"); lg:close() end
+    os.exit(0)
+  end
 end)

@@ -42,7 +42,7 @@ WATER = {"lugia"}      # routes that may cross water
 ROUTES = {
     "articuno": (("Route20", 38, 8), [("Route20", 38, 7, None), ("SeafoamGym", 3, 5, None)]),
     "zapdos":   (("Route10North", 3, 10), [("Route10North", 3, 9, None), ("PowerPlant", 18, 3, None)]),
-    "moltres":  (("VictoryRoadGate", 9, 16), [("VictoryRoadGate", 9, 0, "UP"), ("VictoryRoad", 11, 54, "LEFT")]),
+    "moltres":  (("CinnabarIsland", 11, 12), [("CinnabarIsland", 8, 13, None)]),   # from the tile below the Pokémon Center door (11,11)
     "mewtwo":   (("Route28", 33, 6), [("Route28", 0, 12, "LEFT"), ("SilverCaveOutside", 18, 11, None), ("SilverCaveRoom1", 15, 1, None),
                                       ("SilverCaveRoom2", 11, 5, None), ("SilverCaveRoom3", 12, 11, None)]),
     "mew":      (("VermilionCity", 9, 6), [("VermilionCity", 29, 25, None)]),

@@ -46,6 +46,9 @@ LEGEND_NOTES = {
     ("GOLD", "HO_OH"): ["무지개날개가 있어야 한다", "라디오타워 국장(로켓단 뒤)"],
     ("SILVER", "HO_OH"): ["무지개날개가 있어야 한다", "엔딩 뒤 회색시티 할아버지"],
     ("SILVER", "LUGIA"): ["은빛날개가 있어야 한다", "라디오타워 국장(로켓단 뒤)"],
+    # 세레비는 사천왕을 이긴 뒤에만 나타난다(사용자 결정 2026-12-07 — kr_patch.py after_elite_four)
+    ("GOLD", "CELEBI"): ["사천왕을 이긴 뒤 나타난다"],
+    ("SILVER", "CELEBI"): ["사천왕을 이긴 뒤 나타난다"],
 }
 GOALS = [
     (("event", "EVENT_GOT_A_POKEMON_FROM_ELM"), "연두마을 공박사의\n연구소에서\n포켓몬을 받자"),

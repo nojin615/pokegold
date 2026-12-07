@@ -72,7 +72,7 @@ PewterGroupSprites:
 	db SPRITE_FRUIT_TREE
 
 CinnabarGroupSprites:
-	db SPRITE_TEACHER
+	db SPRITE_MOLTRES ; mod: Moltres on Cinnabar Island (no outdoor map of this group uses SPRITE_TEACHER)
 	db SPRITE_FISHER
 	db SPRITE_YOUNGSTER
 	db SPRITE_BLUE

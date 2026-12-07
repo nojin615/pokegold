@@ -1,5 +1,6 @@
 	object_const_def
 	const CINNABARISLAND_BLUE
+	const CINNABARISLAND_MOLTRES
 
 CinnabarIsland_MapScripts:
 	def_scene_scripts
@@ -125,6 +126,28 @@ CinnabarIslandSignText:
 	line "Burning Desire"
 	done
 
+; mod: Moltres stands beside the Pokémon Center (moved from Victory Road, which is reached before the Elite Four —
+; user decision 2026-12-07). The flag keeps its number, so a save that already fought it does not get it back.
+CinnabarIslandMoltres:
+	faceplayer
+	opentext
+	writetext CinnabarIslandMoltresText
+	cry MOLTRES
+	pause 15
+	closetext
+	loadwildmon MOLTRES, 50
+	startbattle
+	readvar VAR_BATTLERESULT
+	ifequal DRAW, .Fled
+	disappear CINNABARISLAND_MOLTRES
+.Fled:
+	reloadmapafterbattle
+	end
+
+CinnabarIslandMoltresText:
+	text "Gyaoo!"
+	done
+
 CinnabarIsland_MapEvents:
 	db 0, 0 ; filler
 
@@ -141,3 +164,4 @@ CinnabarIsland_MapEvents:
 
 	def_object_events
 	object_event  9,  6, SPRITE_BLUE, SPRITEMOVEDATA_SPINRANDOM_SLOW, 0, 0, -1, -1, 0, OBJECTTYPE_SCRIPT, 0, CinnabarIslandBlue, EVENT_BLUE_IN_CINNABAR
+	object_event  8, 12, SPRITE_MOLTRES, SPRITEMOVEDATA_POKEMON, 0, 0, -1, -1, PAL_NPC_RED, OBJECTTYPE_SCRIPT, 0, CinnabarIslandMoltres, EVENT_VICTORY_ROAD_MOLTRES

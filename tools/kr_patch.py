@@ -338,7 +338,7 @@ def wild_maps(data, start):
 
 MAP_GROUP_POINTERS = (0x25, 0x40ED)  # same place in both ROMs
 LEGEND_MAPS = {  # map: (group, number), as in constants/map_constants.asm
-    "SeafoamGym": (6, 4), "PowerPlant": (7, 10), "VictoryRoad": (3, 82),
+    "SeafoamGym": (6, 4), "PowerPlant": (7, 10), "CinnabarIsland": (6, 8),
     "SilverCaveRoom3": (3, 68), "VermilionCity": (12, 3), "IlexForest": (3, 44),
 }
 
@@ -358,6 +358,58 @@ def map_events(d, group, number):
     objs = d[e]
     e += 1 + 13 * objs
     return at, sbank, ev, e - ev, objs
+
+
+AFTER_ELITE_FOUR = {"IlexForest"}   # Celebi (user decision 2026-12-07: "세레비는 사천왕을 클리어 해야 나타나게 해.")
+MAPCALLBACK_OBJECTS = 2
+EVENT_TEMPORARY_UNTIL_MAP_RELOAD_8 = 7
+
+
+def event_flag(repo, name):
+    """Number of an event flag from constants/event_flags.asm (const / const_skip / const_next)."""
+    n = 0
+    for line in (Path(repo) / "constants/event_flags.asm").read_text(encoding="utf-8").splitlines():
+        w = line.split(";")[0].split()
+        if not w:
+            continue
+        if w[0] == "const_def":
+            n = int(w[1]) if len(w) > 1 else 0
+        elif w[0] == "const_next":
+            n = int(w[1])
+        elif w[0] == "const_skip":
+            n += int(w[1]) if len(w) > 1 else 1
+        elif w[0] == "const":
+            if w[1] == name:
+                return n
+            n += 1
+    raise AssertionError(name)
+
+
+def after_elite_four(r, name, at, bank, legend):
+    """The legend of this map shows only after the Elite Four, the way Lugia shows only with the Silver Wing
+    (maps/WhirlIslandLugiaChamber.asm: a MAPCALLBACK_OBJECTS callback decides before the objects are loaded).
+
+    The object's own flag (set = hidden) cannot say both "not yet" and "already fought", so the object is hidden by a
+    temporary flag (the first eight event flags are cleared on every map load) and its old flag keeps meaning "fought":
+    saves that already fought it keep it gone. The callback sets the temporary flag unless EVENT_BEAT_ELITE_FOUR is set
+    and the fought flag is clear; the legend script sets the fought flag when the battle did not end in fleeing.
+    The map had no scene scripts and no callbacks (00 00), so a new scripts header with the one callback is written."""
+    repo = Path(__file__).resolve().parent.parent
+    fought = legend[11] | legend[12] << 8
+    assert fought == event_flag(repo, "EVENT_ILEX_FOREST_CELEBI"), f"{name}: legend flag {fought:x}"
+    beat = event_flag(repo, "EVENT_BEAT_ELITE_FOUR")
+    tmp = EVENT_TEMPORARY_UNTIL_MAP_RELOAD_8
+    sp = bank * 0x4000 + (r.d[at + 7] | r.d[at + 8] << 8) - 0x4000
+    assert r.d[sp:sp + 2] == b"\x00\x00", f"{name}: map already has scene scripts or callbacks"
+    legend[11:13] = bytes(lo_hi(tmp))
+    cb = r.alloc(f"{name}: legend after Elite Four callback", bank, lambda org: asm([
+        0x31, *lo_hi(beat), 0x08, ("abs", "hide"),      # checkevent EVENT_BEAT_ELITE_FOUR / iffalse .hide
+        0x31, *lo_hi(fought), 0x09, ("abs", "hide"),    # checkevent (fought) / iftrue .hide
+        0x32, *lo_hi(tmp), 0x90,                        # clearevent (temporary) / endcallback
+        "hide:", 0x33, *lo_hi(tmp), 0x90,               # setevent (temporary) / endcallback
+    ], org))
+    hdr = r.alloc(f"{name}: map scripts header", bank, lambda org: bytes([0, 1, MAPCALLBACK_OBJECTS, *lo_hi(cb)]))
+    r.put(f"{name}: map scripts pointer", at + 7, r.d[at + 7:at + 9], lo_hi(hdr))
 
 
 def patch_legends(r, en_rom):
@@ -399,9 +451,12 @@ def patch_legends(r, en_rom):
             0x5F,                         # startbattle
             0x1C, 0x02,                   # readvar VAR_BATTLERESULT
             0x06, 0x02, ("abs", "fled"),  # ifequal DRAW, .fled
+            *((0x33, *lo_hi(legend[11] | legend[12] << 8)) if name in AFTER_ELITE_FOUR else ()),   # setevent (fought)
             0x6E, obj,                    # disappear
             "fled:", 0x60, 0x91,          # reloadmapafterbattle / end
         ], org))
+        if name in AFTER_ELITE_FOUR:
+            after_elite_four(r, name, at, bank, legend)
         legend[9:11] = bytes(lo_hi(script))
         events[len(events) - 13 * objs - 1] += 1
         new_ev = r.alloc(f"{name}: events + legend", bank, lambda org: bytes(events + legend))
@@ -643,6 +698,7 @@ def patch_credits(r):
 
 
 SPRITE_BIKER, SPRITE_FAIRY = 0x4A, 0x4D   # constants/sprite_constants.asm
+SPRITE_TEACHER, SPRITE_MOLTRES = 0x29, 0x9E
 
 
 def patch_outdoor_sprites(r):
@@ -656,6 +712,11 @@ def patch_outdoor_sprites(r):
     g = table + 2 * (12 - 1)   # MAPGROUP_VERMILION = 12
     lst = (code // 0x4000) * 0x4000 + (r.d[g] | r.d[g + 1] << 8) - 0x4000
     r.put("outdoor sprites: Vermilion SPRITE_BIKER -> SPRITE_FAIRY", lst + 8, [SPRITE_BIKER], [SPRITE_FAIRY])
+    # Moltres on Cinnabar Island (moved from Victory Road, user decision 2026-12-07): the Cinnabar group's first slot
+    # SPRITE_TEACHER is used by no outdoor map of the group (Route 19, 20, 21, Cinnabar Island)
+    g = table + 2 * (6 - 1)    # MAPGROUP_CINNABAR = 6
+    lst = (code // 0x4000) * 0x4000 + (r.d[g] | r.d[g + 1] << 8) - 0x4000
+    r.put("outdoor sprites: Cinnabar SPRITE_TEACHER -> SPRITE_MOLTRES", lst, [SPRITE_TEACHER], [SPRITE_MOLTRES])
 
 
 def patch_trade_shiny(r):
