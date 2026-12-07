@@ -113,7 +113,7 @@ EvolveAfterBattle_MasterLoop:
 	jp nz, .dont_evolve_2
 
 	inc hl
-	jr .proceed
+	jp .proceed ; mod: out of jr range after the longer .trade
 
 .happiness
 	ld a, [wTempMonHappiness]
@@ -142,9 +142,15 @@ EvolveAfterBattle_MasterLoop:
 	jr .proceed
 
 .trade
+; mod: trade evolutions also happen on level-up (holding the item, if one is needed) — not when an
+; evolution stone is being used (wForceEvolution), so a stone cannot evolve Kadabra and the like
 	ld a, [wLinkMode]
 	and a
-	jp z, .dont_evolve_2
+	jr nz, .trade_ok
+	ld a, [wForceEvolution]
+	and a
+	jp nz, .dont_evolve_2
+.trade_ok
 
 	call IsMonHoldingEverstone
 	jp z, .dont_evolve_2

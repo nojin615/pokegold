@@ -15,15 +15,12 @@ Patches:
 New routines go into the zero-filled tail of the bank that calls them.
 
 - 2nd stage: 5x exp and prize money, every ball catches, even species odds in grass/water, the other
-  version's exclusives in spare wild slots, Prof. Elm trade evolution after the 8th badge. Korean Silver (AAXK)
+  version's exclusives in spare wild slots, trade evolutions on level-up (patch_trade_evo_levelup). Korean Silver (AAXK)
   uses the same code addresses.
-- Korean text (tools/kr_charset.py encoding, text box codes TX_* below): the legends' cry text, and Prof. Elm
-  asks before the party menu (yes/no) and says why when the chosen mon cannot evolve (the English mod has no
-  Elm text).
+- Korean text (tools/kr_charset.py encoding, text box codes TX_* below): the legends' cry text.
 - sure hit: the player's moves skip the accuracy roll (opponent moves, Protect, Fly/Dig, Lock-On, Dream Eater and
   substitute drain checks unchanged) — BattleCommand_CheckHit's X Accuracy check returns 'always hit' on the player's turn.
-- exp text: the gained exp prints with 5 digits (5x exp passes 9999). Elm's party menu reloads the font first
-  (the Korean text overwrote the digit tiles).
+- exp text: the gained exp prints with 5 digits (5x exp passes 9999).
 - guide menu: START menu '공략' (tools/kr_guide.py, Korean text with tools/kr_charset.py).
 - caught mark: the wild battle HUD already puts tile $5D (9th tile of the exp bar graphics) at hlcoord 1,1 when the species
   is caught (DrawEnemyHUDBorder, same as English), but in the Korean HUD it is a thin 6x6 outline right above the box's
@@ -47,17 +44,12 @@ TX_START, TX_LINE, TX_PARA, TX_CONT, TX_DONE, TX_PLAYER = 0x00, 0x5A, 0x5C, 0x5D
 # legend cries in the style of the Korean ROM (Lugia 으갸아아!!, Ho-Oh 조오-!!); the English mod's texts are
 # Gyaoo! (Articuno, Moltres), Gyaaas! (Zapdos — Lugia's English text), Mew! (Mewtwo, Mew), Biii! (Celebi)
 LEGEND_CRY = {144: "갸오오!!", 145: "으갸아아!!", 146: "갸오오!!", 150: "뮤우!!", 151: "뮤우!!", 251: "삐이이!!"}
-ELM_ASK = ["공박사『", TX_PLAYER, "군!", TX_LINE, "배지를 8개나 모았구나!", TX_PARA, "통신 교환으로 진화하는",
-           TX_LINE, "포켓몬이 있다면", TX_CONT, "여기서 진화시켜 줄까?"]
-ELM_CANNOT = ["공박사『그 포켓몬은", TX_LINE, "아직 진화할 수 없구나", TX_PARA, "통신 교환으로 진화하는지",
-              TX_LINE, "필요한 도구를 지녔는지", TX_CONT, "확인해 보렴"]
 # 웅취 (3rd-generation mods' key item, user decision 2026-11-24: Elm gives it after the ending, roaming stays as is)
 UNG_ITEM = 0x19                                  # ITEM_19: unused slot (name '?', no effect)
 UNG_NAME = "웅취"
 UNG_DESC = ["풀숲에서 쓰면 배회하는", "전설의 포켓몬이 나온다"]
 ELM_UNG = ["공박사『", TX_PLAYER, "군!", TX_LINE, "챔피언이 되었다며?", TX_PARA, "축하 선물로 내가 연구하던",
            TX_LINE, "웅취를 주마!"]
-ELM_TICKET_TAIL = ["통신 진화를 하고 싶은 포켓몬이", TX_LINE, "있으면 나를 다시 찾아와!"]   # 승선 티켓 대사 끝(사용자 신고 12-01)
 ELM_UNG_AFTER = ["공박사『풀숲에서 웅취를 쓰면", TX_LINE, "아직 돌아다니는 전설의", TX_CONT, "포켓몬이 바로 나타날 거야!"]
 UNG_USE = ["오박사의 웅취를", TX_LINE, "잔뜩 풍겼다!"]   # 3세대 판 문구에 맞춤(사용자 결정 11-30)
 UNG_NONE = ["웅취에 끌려오는", TX_LINE, "포켓몬이 없다"]
@@ -455,15 +447,13 @@ def free_tail(d, bank):
 
 
 # ---- mod 2nd stage (user request 2026-11-09): 5x exp / prize money, always-catch, even species odds,
-# both versions' exclusives, Prof. Elm trade evolution. Korean Gold and Silver share every code address below
+# both versions' exclusives, trade evolutions on level-up. Korean Gold and Silver share every code address below
 # (found by wildcard patterns, each matching exactly once in both ROMs).
 KR2 = dict(
     Multiply=0x325C, Random=0x313B, hProduct=0xFFB5, hMultiplier=0xFFB9, wBattleReward=0xCB6C,
     GetFarByte=0x31D0, GetFarWord=0x31E4, GetPartyParamLocation=0x3B07, PlaySFX=0x3DEF, WaitSFX=0x3E21,
-    SelectMonFromParty=(0x14, 0x4000), EvolvePokemon=(0x10, 0x5E0B), EvosAttacksPointers=(0x10, 0x63ED),
-    wCurPartySpecies=0xD0C0, wScriptVar=0xD230, wLinkMode=0xD0FD,
+    EvolvePokemon=(0x10, 0x5E0B), wScriptVar=0xD230, wLinkMode=0xD0FD,
 )
-EVOLVE_TRADE, EVOLVE_STAT, MON_ITEM, SFX_WRONG, LINK_TRADECENTER = 3, 5, 1, 0x19, 2
 ENGINE_RISINGBADGE = 0x21
 
 
@@ -788,86 +778,56 @@ def patch_even_fish_tree(r):
     r.put("even bug contest", bc, r.d[bc:bc + 21], [0xC3, *lo_hi(t)])
 
 
-def patch_elm_trade_evo(r):
+def patch_trade_evo_levelup(r):
+    """Trade evolutions happen on level-up (user decision 2026-12-07: "그냥 레벨업하면 조건에 따라 바로 진화", "진화도구가 필요한경우
+    지니고 레벨업하면 되고, 사천왕 클리어랑은 상관이 없게 해", "2는 야도킹 우선이지") — from the start of the game, the held item is
+    used up as in a real trade, the Everstone still stops it.
+    EvolveAfterBattle's .trade branch only went on while linked (wLinkMode); now it also goes on when not linked unless an
+    evolution stone is being used (wForceEvolution — otherwise a stone used on Kadabra would evolve it). A real link trade is
+    unchanged. Slowpoke's two entries are swapped so the King's Rock one is read first (the Lv37 Slowbro entry came first and
+    would win at Lv37+); without the King's Rock that entry fails and the Slowbro one is read as before."""
     k = KR2
+    link, bank = lo_hi(k["wLinkMode"]), k["EvolvePokemon"][0]
+    off = r.find("trade evo: link check", f"FA {link[0]:02X} {link[1]:02X} A7 CA ?? ?? CD ?? ?? CA ?? ?? 2A 47 3C 28 ?? "
+                                         f"FA {link[0]:02X} {link[1]:02X} FE 01")
+    assert off // 0x4000 == bank
+    # wForceEvolution from the loop head: ld a,[wLinkMode] / and a / jp nz / ld a,b / cp EVOLVE_ITEM / jp z / ld a,[wForceEvolution]
+    f = r.find("trade evo: wForceEvolution", f"FA {link[0]:02X} {link[1]:02X} A7 C2 ?? ?? 78 FE 02 CA ?? ?? FA ?? ?? A7 C2")
+    force = r.d[f + 14:f + 16]
+    # Z = do not evolve: linked -> NZ; not linked -> NZ only when no stone is being used
+    hook = alloc_tail(r, "TradeEvoOnLevelUp", bank, lambda org: bytes([
+        0xFA, *link, 0xA7, 0xC0,                 # ld a,[wLinkMode] / and a / ret nz
+        0xFA, *force, 0xA7, 0x20, 0x02,          # ld a,[wForceEvolution] / and a / jr nz,.no
+        0x3C, 0xC9,                              # inc a / ret (NZ)
+        0xAF, 0xC9]))                            # .no: xor a / ret (Z)
+    r.put("trade evo: on level-up", off, [0xFA, *link, 0xA7], [0xCD, *lo_hi(hook)])
+    slow = r.find("trade evo: Slowpoke entries", "01 25 50 03 52 C7 00")   # Lv37 Slowbro, trade King's Rock Slowking
+    r.put("trade evo: Slowking first", slow, r.d[slow:slow + 6], [0x03, 0x52, 0xC7, 0x01, 0x25, 0x50])
+
+
+def patch_elm_ungchwi(r):
+    """Prof. Elm gives 웅취 after the ending: EVENT_GOT_SS_TICKET_FROM_ELM set (the ticket comes after the Elite Four) and
+    none in the bag yet; otherwise his usual talk. (His trade evolution talk is gone — user decision 2026-12-07
+    "이제 박사한테 말걸어도 통신진화 대화기능은 없애는거야"; see patch_trade_evo_levelup.)"""
     bank = 0x60
     elm = r.find("Elm script", "91 6B 48 31 24 00 09 ?? ?? 31 44 00 09 ?? ?? 31 7C 00 09 ?? ?? 34 21 00 09") + 1
     assert elm // 0x4000 == bank
-    sel_b, sel = k["SelectMonFromParty"]
-    evo_b, evo = k["EvolvePokemon"]
-    ptr_b, ptrs = k["EvosAttacksPointers"]
-    # The Korean text engine draws Hangul glyphs into font tiles (Elm's question overwrites the digits 8 and 9), and
-    # SelectMonFromParty does not reload the font, so the party menu showed broken levels and HP (user report
-    # 2026-11-21). The START menu reloads it with LoadFonts_NoOAMUpdate (bank 1; Gold and Silver addresses differ).
-    fonts = r.find("LoadFonts_NoOAMUpdate", "F0 ?? F5 3E 01 E0 ?? CD ?? ?? F1 E0 ?? C9 CD ?? ?? 3E 90 E0 ?? CD ?? ?? CD ?? ?? C9")
-    assert fonts // 0x4000 == 1
-    routine = alloc_tail(r, "ElmTradeEvolution", bank, lambda org: asm([
-        0xAF, 0xEA, *lo_hi(k["wScriptVar"]),
-        0x3E, 0x01, 0x21, *lo_hi(gb_addr(fonts)), 0xCF,             # farcall LoadFonts_NoOAMUpdate
-        0x3E, sel_b, 0x21, *lo_hi(sel), 0xCF, 0xD8,                  # farcall SelectMonFromParty / ret c
-        0xFA, *lo_hi(k["wCurPartySpecies"]), 0xFE, EGG, ("jr", 0x28, "cannot"),
-        0x3D, 0x4F, 0x06, 0x00, 0x21, *lo_hi(ptrs), 0x09, 0x09, 0x3E, ptr_b, 0xCD, *lo_hi(k["GetFarWord"]),
-        "loop:", 0x3E, ptr_b, 0xCD, *lo_hi(k["GetFarByte"]), 0x23, 0xA7, ("jr", 0x28, "cannot"),
-        0xFE, EVOLVE_TRADE, ("jr", 0x28, "trade"), 0xFE, EVOLVE_STAT, ("jr", 0x20, "next"), 0x23,
-        "next:", 0x23, 0x23, ("jr", 0x18, "loop"),
-        "trade:", 0x3E, ptr_b, 0xCD, *lo_hi(k["GetFarByte"]), 0xFE, 0xFF, ("jr", 0x28, "evolve"),
-        0x47, 0xC5, 0x3E, MON_ITEM, 0xCD, *lo_hi(k["GetPartyParamLocation"]), 0xC1, 0x7E, 0xB8, ("jr", 0x20, "cannot"),
-        "evolve:", 0x3E, LINK_TRADECENTER, 0xEA, *lo_hi(k["wLinkMode"]),
-        0x3E, evo_b, 0x21, *lo_hi(evo), 0xCF,                       # farcall EvolvePokemon
-        0xAF, 0xEA, *lo_hi(k["wLinkMode"]), 0x3E, 0x01, 0xEA, *lo_hi(k["wScriptVar"]), 0xC9,
-        "cannot:", 0x3E, 0x02, 0xEA, *lo_hi(k["wScriptVar"]),     # wScriptVar = 2: cannot evolve
-        0x11, SFX_WRONG, 0x00, 0xCD, *lo_hi(k["PlaySFX"]), 0xC3, *lo_hi(k["WaitSFX"]),
-    ], org))
-    ask = alloc_tail(r, "Elm: trade evolution text", bank, lambda org: kr_text(r, ELM_ASK))
-    cannot = alloc_tail(r, "Elm: cannot evolve text", bank, lambda org: kr_text(r, ELM_CANNOT))
     back = gb_addr(elm) + 5
     ung = alloc_tail(r, "Elm: 웅취 text", bank, lambda org: kr_text(r, ELM_UNG))
     ung_after = alloc_tail(r, "Elm: 웅취 after text", bank, lambda org: kr_text(r, ELM_UNG_AFTER))
-    script = alloc_tail(r, "ProfElmScript (trade evolution)", bank, lambda org: asm([
+    script = alloc_tail(r, "ProfElmScript (웅취)", bank, lambda org: asm([
         0x6B,                                        # faceplayer
-        # 웅취 after the ending: EVENT_GOT_SS_TICKET_FROM_ELM (given after the Elite Four) and none in the bag yet
         0x31, 0x24, 0x00,                            # checkevent EVENT_GOT_SS_TICKET_FROM_ELM
-        0x08, ("abs", "evo"),                        # iffalse .evo
+        0x08, ("abs", "no"),                         # iffalse .no
         0x21, UNG_ITEM,                              # checkitem 웅취
-        0x09, ("abs", "evo"),                        # iftrue .evo
+        0x09, ("abs", "no"),                         # iftrue .no
         0x48, 0x4D, *lo_hi(ung), 0x55,               # opentext / writetext / promptbutton
         0x9E, UNG_ITEM, 0x01,                        # verbosegiveitem 웅취
         0x4D, *lo_hi(ung_after), 0x54, 0x4A, 0x91,   # writetext / waitbutton / closetext / end
-        "evo:",
-        # after the ending the S.S. Ticket comes first (user report 12-01: Elm offered trade evolution straight away, so the
-        # ticket was never handed over): ticket not yet given and EVENT_BEAT_ELITE_FOUR (0x44) set -> the usual talk
-        0x31, 0x24, 0x00,                            # checkevent EVENT_GOT_SS_TICKET_FROM_ELM
-        0x09, ("abs", "evo2"),                       # iftrue .evo2
-        0x31, 0x44, 0x00,                            # checkevent EVENT_BEAT_ELITE_FOUR
-        0x09, ("abs", "no"),                         # iftrue .no (gives the ticket)
-        "evo2:",
-        0x34, ENGINE_RISINGBADGE, 0x00,              # checkflag ENGINE_RISINGBADGE
-        0x08, ("abs", "no"),                         # iffalse .no
-        0x48, 0x4D, *lo_hi(ask),                     # opentext / writetext (evolve one?)
-        0x4F,                                        # yesorno
-        0x08, ("abs", "no"),                         # iffalse .no (the usual talk)
-        0x4A,                                        # closetext
-        0x0E, bank, *lo_hi(routine),                 # callasm ElmTradeEvolution (0 cancelled, 1 evolved, 2 cannot)
-        0x06, 0x01, ("abs", "yes"),                  # ifequal 1, .yes
-        0x06, 0x02, ("abs", "cannot"),               # ifequal 2, .cannot
         "no:", 0x48, 0x31, 0x24, 0x00,               # opentext / checkevent EVENT_GOT_SS_TICKET_FROM_ELM
         0x04, bank, *lo_hi(back),                    # farsjump back to the original iftrue
-        "cannot:", 0x48, 0x4D, *lo_hi(cannot),       # opentext / writetext
-        0x54, 0x4A, 0x91,                            # waitbutton / closetext / end
-        "yes:", 0x7B, 0x91,                          # reloadmap / end
     ], org))
-    r.put("Elm: trade evolution", elm, r.d[elm:elm + 5], [0x04, bank, *lo_hi(script)])
-    # ElmGiveTicketScript: writetext / promptbutton / verbosegiveitem S_S_TICKET / setevent EVENT_GOT_SS_TICKET_FROM_ELM /
-    # writetext Text2 / waitbutton — Text2 gets 'come back for trade evolution' at its end (a copy in the same bank)
-    give = r.find("ElmGiveTicketScript", "4D ?? ?? 55 9E 44 01 33 24 00 4D ?? ?? 54")
-    assert give // 0x4000 == bank
-    t2 = bank * 0x4000 + (r.d[give + 11] | r.d[give + 12] << 8) - 0x4000
-    i = t2 + 1                                       # after TX_START: Hangul is 2 bytes (lead 0x01-0x0F), the rest 1
-    while r.d[i] != TX_DONE:
-        i += 2 if 0x01 <= r.d[i] <= 0x0F else 1
-    tail = kr_text(r, ELM_TICKET_TAIL)
-    text = alloc_tail(r, "Elm: ticket text + trade evolution", bank, lambda org: bytes(r.d[t2:i]) + bytes([TX_PARA]) + tail[1:])
-    r.put("Elm: ticket text", give + 11, r.d[give + 11:give + 13], lo_hi(text))
+    r.put("Elm: 웅취", elm, r.d[elm:elm + 5], [0x04, bank, *lo_hi(script)])
 
 
 SQUIRTBOTTLE = 0xAF
@@ -878,7 +838,7 @@ def patch_ungchwi(r):
     Pokémon appear, it starts a battle with the first roaming legend still roaming (wRoamMon1..3 species not 0 —
     the game clears the species once it is caught or defeated) at its roaming level, HP and DVs
     (BATTLETYPE_ROAMING, as CheckEncounterRoamMon does). Roaming itself is unchanged (user decision 2026-11-24).
-    Elm gives it after the ending (patch_elm_trade_evo). Addresses come from the code that uses them."""
+    Elm gives it after the ending (patch_elm_ungchwi). Addresses come from the code that uses them."""
     d = charmap(r.d)
     # name: item names are packed 0x50-terminated strings read in order, so the whole table moves to bank 6C's tail
     np = 0x35C3 + 9                                               # NamesPointers: mon, move, (none), item
@@ -1169,7 +1129,8 @@ def main():
     patch_catch(r)
     patch_even_odds(r)
     patch_even_fish_tree(r)
-    patch_elm_trade_evo(r)
+    patch_trade_evo_levelup(r)
+    patch_elm_ungchwi(r)
     patch_ungchwi(r)
     patch_roam_love(r)
     patch_happiness(r)
