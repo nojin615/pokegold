@@ -38,15 +38,30 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--name", required=True)
     ap.add_argument("--only")
+    ap.add_argument("--buy", action="store_true", help="buy one Fire Stone, TM02 and TM08 from the two evolution-item clerks")
+    ap.add_argument("--en", help="--buy: pokegold or pokesilver (English build + .sym, for the bag addresses)")
     a = ap.parse_args()
     d = Path(a.rom).read_bytes()
     bank, addr = (int(v, 16) for v in re.search(r"웅취: script: new code \d+ bytes at (\w+):(\w+)", Path(a.log).read_text(encoding="utf-8")).groups())
     o = bank * 0x4000 + addr - 0x4000
     base = REPOS / "pokegold/.build/mart_shots"
 
+    env2 = []
+    if a.buy:
+        sys.path.insert(0, str(REPOS / "pokegold/tools"))
+        import kr_guide_data as D
+        en = (REPOS / f"pokegold/{a.en}.gbc").read_bytes()
+        sym = {p[1]: int(p[0].split(":")[1], 16) for p in (l.split() for l in (REPOS / f"pokegold/{a.en}.sym").read_text().splitlines())
+               if len(p) == 2 and ":" in p[0] and not p[0].startswith(";")}
+        items, tms = (D.find_ram(en, d, sym[k]) for k in ("wNumItems", "wTMsHMs"))
+        env2 = ["-e", f"ITEMS={items:04x}", "-e", f"TMS={tms:04x}"]
+    # --buy: (clerk, DOWN presses to the item, what bag.txt must contain) — new game money 3000 covers one of each
+    BUY = {"firestone": (0, "16:1"), "tm02": (10, "TM02:1"), "tm08": (11, "TM08:1")}
+
     def run(clerk):
+        clerk, buy = clerk.split("+") if "+" in clerk else (clerk, None)
         group, number, x, y, face = CLERKS[clerk]
-        out = base / f"{a.name}_{clerk}"
+        out = base / (f"{a.name}_{clerk}" + (f"_buy_{buy}" if buy else ""))
         out.mkdir(parents=True, exist_ok=True)
         for f in out.glob("*"):
             f.unlink()
@@ -56,7 +71,11 @@ def main():
         rel = f"/repos/pokegold/.build/mart_shots/{a.name}_{clerk}/"
         # 아래쪽 점원: 도착하면 아래를 보고 있어 도착 직전의 A가 바로 말을 건다 — 메뉴가 뜬 뒤 A 한 번(사다)만 누른다
         keys = ",".join((["SELECT", "A", "SELECT", "SELECT"] if face == "DOWN" else [face, "A", "A", "A"]) + ["DOWN"] * 12)
-        cmd = ["docker", "run", "--rm", "-v", f"{REPOS.as_posix()}:/repos", "-e", f"OUT={rel}", "-e", f"GROUP={group}", "-e", f"MAP={number}",
+        if buy:
+            rel = rel[:-1] + f"_buy_{buy}/"
+            keys = ",".join((["SELECT", "A", "SELECT", "SELECT"] if face == "DOWN" else [face, "A", "A", "A"])
+                            + ["DOWN"] * BUY[buy][0] + ["A", "A", "A", "A", "B", "B", "B"])
+        cmd = ["docker", "run", "--rm", "-v", f"{REPOS.as_posix()}:/repos", *env2, "-e", f"OUT={rel}", "-e", f"GROUP={group}", "-e", f"MAP={number}",
                "-e", f"KEYS={keys}", "mgba-headless", rel + "test.gbc", "/repos/pokegold/tools/kr_test/mart_shots.lua", "900"]
         subprocess.run(cmd, capture_output=True, text=True)
         (out / "test.gbc").unlink()
@@ -68,11 +87,16 @@ def main():
             s = Image.new("RGB", (8 * 160, ((len(fs) + 7) // 8) * 144))
             for i, f in enumerate(fs):
                 s.paste(Image.open(f).convert("RGB"), (i % 8 * 160, i // 8 * 144))
-            s.save(base / f"{a.name}_{clerk}.png")
-        return clerk, line == f"group={group} map={number} x={x} y={y}", line
+            s.save(base / (f"{a.name}_{clerk}" + (f"_buy_{buy}" if buy else "") + ".png"))
+        ok = line == f"group={group} map={number} x={x} y={y}"
+        if buy:
+            bag = (out / "bag.txt").read_text() if (out / "bag.txt").exists() else "no bag"
+            ok, line, clerk = ok and BUY[buy][1] in bag, line + " | " + bag.replace(chr(10), " ") + f"(want {BUY[buy][1]})", f"{clerk}+{buy}"
+        return clerk, ok, line
 
     with ThreadPoolExecutor(4) as ex:
-        results = list(ex.map(run, a.only.split(",") if a.only else list(CLERKS)))
+        todo = [f"{c}+{b}" for c in ("goldenrod_3f", "celadon_5f_2") for b in BUY] if a.buy else a.only.split(",") if a.only else list(CLERKS)
+        results = list(ex.map(run, todo))
     bad = 0
     for clerk, ok, line in results:
         print("PASS" if ok else "FAIL", a.name, clerk, line)

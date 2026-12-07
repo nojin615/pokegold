@@ -489,7 +489,10 @@ def patch_catch(r):
 # ---- mod parity (user request 2026-11-17): evolution item shop, like the 3rd/4th-generation mods ----
 EVO_MART_ITEMS = [0x16, 0x18, 0x17, 0x22, 0x08, 0xA9,   # Fire, Water, Thunder, Leaf, Moon, Sun stones
                   0x52, 0x8F, 0x97, 0xAC,               # King's Rock, Metal Coat, Dragon Scale, Up-Grade
-                  0xC0]                                 # TM02 Headbutt (user 12-01: Headbutt TM for sale in the games where trees shake)
+                  0xC0,                                 # TM02 Headbutt (user 12-01: Headbutt TM for sale in the games where trees shake)
+                  0xC7]                                 # TM08 Rock Smash (user 12-07: a TM here, not an HM, so it must be buyable;
+                                                        # read as both stores — the 12-01 rule is "the same in both"). Its price is
+                                                        # the item's own (the one Goldenrod 5F charges in the original)
 
 
 def patch_evo_mart(r):
@@ -504,6 +507,13 @@ def patch_evo_mart(r):
     lst = bytes([len(EVO_MART_ITEMS), *EVO_MART_ITEMS, 0xFF])
     new = r.alloc("evo mart: list", bank, lambda org: lst)
     r.put("evo mart: pointer", ptr, r.d[ptr:ptr + 2], lo_hi(new))
+    # Celadon Dept. Store 5F right clerk (X items) sells the same list (user 12-01: "with department stores in two regions, the
+    # same in both"; approved 12-07) - the left clerk's vitamins stay. wCurMartItems holds 15 bytes: 12 items + end fit.
+    c1 = r.find("evo mart: Celadon 5F vitamins", "05 1A 1B 1C 1D 1F FF")
+    c2 = r.find("evo mart: Celadon 5F X items", "07 21 29 2C 31 33 34 35 FF")
+    a1, a2 = gb_addr(c1), gb_addr(c2)
+    cptr = r.find("evo mart: Celadon pointer", f"{a1 & 0xFF:02X} {a1 >> 8:02X} {a2 & 0xFF:02X} {a2 >> 8:02X}") + 2
+    r.put("evo mart: Celadon pointer", cptr, r.d[cptr:cptr + 2], lo_hi(new))
     # item attributes: 7 bytes per item from item 1; Fire/Thunder/Water stones (0x16-0x18) cost 2100 (34 08)
     a = r.find("item attributes", "34 08 00 00 ?? ?? ?? 34 08 00 00 ?? ?? ?? 34 08 00 00 ?? ?? ??")
     moon = a - (0x16 - 0x08) * 7

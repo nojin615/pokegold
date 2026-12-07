@@ -1,5 +1,6 @@
 -- 상점 판매 목록 캡처(한국어판 골드·실버 개조, mgba-headless) — mart_shots.py가 점원마다 한 번씩 돌린다.
 -- legend_spots.lua와 같은 방법(시험 사본: 웅취 = 그 맵 그 칸으로 이동)으로 점원 앞 칸에 선 뒤 KEYS(쉼표로 나눈 키, 70프레임 간격)를 누른다:
+-- ITEMS·TMS(한국어판 wNumItems·wTMsHMs 주소)를 주면 끝날 때 가방 내용을 OUT/bag.txt에 적는다(사 보기 시험)
 --   점원 쪽 방향키 → A(말 걸기) → A(사다) → DOWN…(목록 넘기기). 30프레임마다 OUT/NNN.png, 도착 맵·좌표는 OUT/result.txt
 local OUT = os.getenv("OUT")
 local GROUP, MAP = tonumber(os.getenv("GROUP")), tonumber(os.getenv("MAP"))
@@ -56,7 +57,20 @@ callbacks:add("frame", function()
   end
   if u >= 160 and (u - 160) % 70 == 0 then
     local k = KEYS[(u - 160) // 70 + 1]
-    if k then press(k, f, 6) elseif u > 160 + 70 * #KEYS + 60 then os.exit(0) end
+    if k then press(k, f, 6) elseif u > 160 + 70 * #KEYS + 60 then
+      local items, tms = tonumber(os.getenv("ITEMS") or "", 16), tonumber(os.getenv("TMS") or "", 16)
+      if items then                                  -- 산 뒤 가방: 도구 주머니(번호:개수 …)와 기술머신 개수(TM01~TM50)
+        local lg = io.open(OUT .. "bag.txt", "w")
+        local t = {}
+        for i = 0, emu:read8(items) - 1 do t[#t + 1] = string.format("%02x:%d", emu:read8(items + 1 + 2 * i), emu:read8(items + 2 + 2 * i)) end
+        lg:write("items " .. table.concat(t, " ") .. string.char(10))
+        t = {}
+        for i = 0, 49 do if emu:read8(tms + i) > 0 then t[#t + 1] = string.format("TM%02d:%d", i + 1, emu:read8(tms + i)) end end
+        lg:write("tms " .. table.concat(t, " ") .. string.char(10))
+        lg:close()
+      end
+      os.exit(0)
+    end
   end
   if u >= 150 and u % 35 == 0 then n = n + 1; emu:screenshot(string.format("%s%03d.png", OUT, n)) end
 end)
