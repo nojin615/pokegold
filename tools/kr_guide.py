@@ -423,8 +423,14 @@ def fish_rods(repo):
     return out, times
 
 
-def wild_sections(f, g, n, env, fish, ftimes):
-    """[(label, [(species id, min level, max level, percent)])] of one map in screen order"""
+def wild_sections(f, g, n, env, fish, ftimes, trim=True):
+    """[(label, [(species id, min level, max level, percent)])] of one map in screen order.
+
+    trim (user 2026-12-07 "페이지가 엄청 길더라고" — every release): lists that are the same are written once under a joined
+    label (아침·낮, 낡은·좋은), a species that is in every time of day is written under the first one only (아침), and a
+    species every rod catches under the first rod only (낡은낚싯대); a section left empty is dropped. So a species on the
+    아침 lines may also be out at 낮·밤 — the user's choice. trim=False gives the full lists (tools/kr_test/wild_trim.py
+    checks that no species is lost)"""
     sid = {s: i + 1 for i, s in enumerate(f.species)}
     grass = {(a, b): (m, dy, nt) for a, b, m, dy, nt in f.grass_lv}
     water = {(a, b): sl for a, b, sl in f.water_lv}
@@ -446,22 +452,37 @@ def wild_sections(f, g, n, env, fish, ftimes):
             rows[sp] = (p0 + pct, min(lo, lv), max(hi, lv))
         return [(sp, lo, hi, p) for sp, (p, lo, hi) in rows.items()]
 
-    def by_time(label, lists):
-        """lists in TIMES order -> sections; equal neighbours joined (아침·낮); all equal -> just the label"""
+    def groups_of(names, lists, key=None):
+        """[[names], list] — equal lists joined (trim: any two, else neighbours only); trim: a species of every group stays in the first"""
         groups = []
-        for t, rows in zip(TIMES, lists):
-            if groups and groups[-1][1] == rows:
-                groups[-1][0].append(t)
+        for nm, rows in zip(names, lists):
+            same = [q for q in (groups if trim else groups[-1:]) if (key or (lambda r: r))(q[1]) == (key or (lambda r: r))(rows)]
+            if same:
+                same[0][0].append(nm)
             else:
-                groups.append(([t], rows))
+                groups.append([[nm], rows])
+        return groups
+
+    def drop_common(groups, species_of, strip):
+        if trim and len(groups) > 1:
+            common = set.intersection(*(species_of(q[1]) for q in groups))
+            for q in groups[1:]:
+                q[1] = strip(q[1], common)
+        return groups
+
+    def by_time(label, names, lists):
+        """sections of one method over times of day; all equal -> just the label"""
+        groups = groups_of(names, lists)
         if len(groups) == 1:
             return [(label, groups[0][1])]
-        return [(f"{label} {'·'.join(ts)}", rows) for ts, rows in groups]
+        drop_common(groups, lambda rows: {r[0] for r in rows}, lambda rows, c: [r for r in rows if r[0] not in c])
+        return [(f"{label} {'·'.join(ts)}", rows) for ts, rows in groups if rows]
     if (g, n) in grass:
-        out += by_time(WALK_LABEL.get(env, "건물 안"), [even(t) for t in grass[(g, n)]])
+        out += by_time(WALK_LABEL.get(env, "건물 안"), TIMES, [even(t) for t in grass[(g, n)]])
     if (g, n) in water:
         out.append(("파도타기", even(water[(g, n)])))
-        for rod, label in zip(fish.get(f.fishgroup_of.get((g, n)), ()), ("낡은낚싯대", "좋은낚싯대", "대단한낚싯대")):
+        rods = []
+        for rod in fish.get(f.fishgroup_of.get((g, n)), ()):
             day, nite = [], []
             for _, what, lv in rod:
                 pct = 0
@@ -474,9 +495,14 @@ def wild_sections(f, g, n, env, fish, ftimes):
                     nite.append((pct, sid[what], lv))
             # every distinct species of the rod (time groups resolved) has the same chance — kr_patch patch_even_fish_tree,
             # user report 2026-11-24
-            d, nt = ([(sp, lo, hi, 100 // len(rows)) for sp, lo, hi, _ in rows] for rows in (merge(day), merge(nite)))
-            out += [(label, d)] if d == nt else [(f"{label} 아침·낮", d), (f"{label} 밤", nt)]
-    return out
+            rods.append(tuple([(sp, lo, hi, 100 // len(rows)) for sp, lo, hi, _ in rows] for rows in (merge(day), merge(nite))))
+        groups = groups_of(("낡은", "좋은", "대단한"), rods)
+        drop_common(groups, lambda dn: {r[0] for rows in dn for r in rows},
+                    lambda dn, c: tuple([r for r in rows if r[0] not in c] for rows in dn))
+        for rs, (d, nt) in groups:
+            label = rs[0] + "낚싯대" if len(rs) == 1 else "·".join(rs)
+            out += by_time(label, ("아침·낮", "밤"), [d, nt]) if d or nt else []
+    return [(label, rows) for label, rows in out if rows]
 
 
 def wild_pages(sections, place, names, enc, single):
@@ -599,9 +625,16 @@ def build_wild(f, names, enc, banks):
     fish, ftimes = fish_rods(f.repo)
     maps = list(dict.fromkeys([(g, n) for g, n, *_ in f.grass_lv] + [(g, n) for g, n, _ in f.water_lv]))
     blocks, label_of, index = [], {}, ["WildIndex:"]
+    trim_log = []                                # per map: pages with the full lists -> pages written (wild_sections trim)
     for g, n in maps:
-        pages = wild_pages(wild_sections(f, g, n, env.get(name_of.get((g, n)), ""), fish, ftimes),
-                           f.place[f.landmark_of[(g, n)]], names, enc, single)
+        args = (f, g, n, env.get(name_of.get((g, n)), ""), fish, ftimes)
+        full, sections = wild_sections(*args, trim=False), wild_sections(*args)
+        # trimming may move a species to an earlier section but never lose one, and never invent a line
+        assert {r[0] for _, rows in full for r in rows} == {r[0] for _, rows in sections for r in rows}, (g, n)
+        assert all(r in [x for _, rs in full for x in rs] for _, rows in sections for r in rows), (g, n)
+        place = f.place[f.landmark_of[(g, n)]]
+        pages = wild_pages(sections, place, names, enc, single)
+        trim_log.append((g, n, name_of.get((g, n), "?"), len(wild_pages(full, place, names, enc, single)), len(pages)))
         key = tuple(pages)
         if key not in label_of:
             label_of[key] = f"WildPages{len(label_of)}"
@@ -632,7 +665,7 @@ def build_wild(f, names, enc, banks):
             out.append(f"\tdw {lb}_t{k}, {lb}_b{k}, {lb}_m{k}")
         for k, (t, b, m) in enumerate(pages):
             out += [f"{lb}_t{k}:\n{db(t + bytes([0x50]))}", f"{lb}_b{k}:\n{db(b + bytes([0x50]))}", f"{lb}_m{k}:\n{db(m)}"]
-    return "\n".join(index), "\n".join(out) + "\n", banks[:bank_i], (len(maps), sum(len(p) for _, p in blocks))
+    return "\n".join(index), "\n".join(out) + "\n", banks[:bank_i], (len(maps), sum(len(p) for _, p in blocks), trim_log)
 
 
 def build_data(f, enc, wild_banks):
@@ -748,7 +781,9 @@ def patch_guide(r, wild_start, en_rom, en_sym, repo):
     home_free = 0x150 + home.start() + 2
     getfar = _one(d, "GetFarByte", "ea ?? ?? f0 ?? f5 fa ?? ?? d7 7e ea ?? ?? f1 d7 fa ?? ?? c9")
     inc += [f"DEF GetFarByte EQU ${getfar:04X}", f"DEF hROMBank EQU $FF{d[getfar + 4]:02X}", f"DEF HOME_FREE EQU ${home_free:04X}"]
-    data, wild_data, used_banks, (nmaps, npages), dex = build_data(facts, enc, wild_banks)
+    data, wild_data, used_banks, (nmaps, npages, trim_log), dex = build_data(facts, enc, wild_banks)
+    r.log.append(f"guide: 이 맵 출현 trim: {sum(a for *_, a, b in trim_log)} -> {sum(b for *_, a, b in trim_log)} pages over {len(trim_log)} maps")
+    r.log += [f"guide: 이 맵 출현 trim {g}:{n} {m}: {a} -> {b}" for g, n, m, a, b in trim_log]
     import kr_charset
     dec = kr_charset.decoder({**kr_charset.hangul(), **kr_charset.SYMBOLS}, kr_charset.single_bytes(HERE.parent))
     end = bytes([0x50])

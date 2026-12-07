@@ -9,6 +9,7 @@ Cases
                    (data/wild/roammon_maps.asm) are all covered. This is the state that was garbled: the page read the place
                    name out of a WildIndex record with the old record shape
   wild_<map>       이 맵 출현 on Route 29 / Ilex Forest / Union Cave 1F / Route 40 / the player's room (no wild Pokémon)
+                   / Routes 32, 28, 42 (times of day, surf and the three rods on one map — the trimmed lists, user 12-07)
   goal             다음 목표
   dex              도감 안내, all pages of a new game (nothing caught)
   town_<map>       마을 소개 in New Bark / Cherrygrove / Violet / Goldenrod / Vermilion
@@ -53,7 +54,8 @@ def at(g, n):
 CASES = {"legend_new": (1, 3, [])}
 for i, trio in enumerate([(29, 30, 31), (32, 33, 34), (35, 36, 37), (38, 39, 42), (43, 44, 45), (46, 29, 30)]):
     CASES[f"legend_roam{i + 1}"] = (1, 3, roam(trio))
-for name, gm in (("route29", (24, 3)), ("ilex", (3, 44)), ("unioncave", (3, 29)), ("route40", (22, 1)), ("room", None)):
+for name, gm in (("route29", (24, 3)), ("ilex", (3, 44)), ("unioncave", (3, 29)), ("route40", (22, 1)), ("room", None),
+                 ("route32", (10, 1)), ("route28", (19, 1)), ("route42", (2, 5))):   # grass by time + surf + rods
     CASES[f"wild_{name}"] = (0, 5, at(*gm) if gm else [])
 CASES["goal"] = (2, 1, [])
 CASES["dex"] = (3, 43, [])
