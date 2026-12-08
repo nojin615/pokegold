@@ -133,16 +133,17 @@ up() {  # local file, absolute path on the server
   ssh "${O[@]}" "$H" "mv '$CUR' '$2'"
   CUR=""
 }
-sent=0
+sent=0; SENT_NAMES=()
 for pr in "${PAIRS[@]}" "tools/web_server.py|web_server.py"; do
   f=${pr%%|*}; name=${pr#*|}
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$(echo "$REMOTE_SUMS" | grep " $name\$" | cut -d' ' -f1)" ] && continue
   if [ "$name" = web_server.py ]; then up "$f" /srv/pokegold/web_server.py; else up "$f" "/srv/pokegold/web/$name"; fi
-  echo "sent: $name"; sent=$((sent + 1))
+  echo "sent: $name"; sent=$((sent + 1)); SENT_NAMES+=("$name")
 done
 echo "changed files sent: $sent"
 R=$(ssh "${O[@]}" "$H" "sudo systemctl restart pokegold-web && sleep 2 && systemctl is-active pokegold-web && $SUMS")
-echo "$R"
+echo "$R" | head -n 1   # service state; sums are printed only for the files sent this run (the full list is ~90 lines)
+for n in "${SENT_NAMES[@]}"; do echo "$R" | grep " $n\$"; done
 ok=1
 for pr in "${PAIRS[@]}" "tools/web_server.py|web_server.py"; do
   f=${pr%%|*}; name=${pr#*|}
