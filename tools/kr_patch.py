@@ -52,6 +52,10 @@ UNG_DESC = "오박사의 웅취, 매혹적이다."            # 모든 판 같�
 ELM_UNG = ["공박사『", TX_PLAYER, "군!", TX_LINE, "챔피언이 되었다며?", TX_PARA, "축하 선물로 내가 연구하던",
            TX_LINE, "웅취를 주마!"]
 ELM_UNG_AFTER = ["공박사『풀숲에서 웅취를 쓰면", TX_LINE, "아직 돌아다니는 전설의", TX_CONT, "포켓몬이 바로 나타날 거야!"]
+# Elm's call after the Elite Four (SPECIALCALL_SSTICKET) — 웅취 goes into the bag during the call (user decision 12-07)
+ELM_UNG_PHONE = ["여보세요 ", TX_PLAYER, "군", TX_LINE, "챔피언이 되었다며?", TX_PARA, "축하 선물로 내가 연구하던",
+                 TX_LINE, "웅취를 가방에 넣었단다", TX_PARA, "풀숲에서 웅취를 쓰면", TX_LINE, "아직 돌아다니는 전설의",
+                 TX_CONT, "포켓몬이 바로 나타날 거야!", TX_PARA, "그리고 전해줄 물건이", TX_LINE, "있으니 연구소에 와주렴!"]
 UNG_USE = ["오박사의 웅취를", TX_LINE, "가득 풍겼다!"]   # 모든 판 같은 문구(사용자 결정 12-09)
 # roaming battle texts (same as the 3rd-generation mods, user decision 12-09); TX_USER = <USER>, battle texts end in TX_PROMPT
 TX_USER, TX_PROMPT, TX_END, TX_RAM = 0x54, 0x5F, 0x50, 0x01
@@ -949,6 +953,29 @@ def patch_elm_ungchwi(r):
         0x04, bank, *lo_hi(back),                    # farsjump back to the original iftrue
     ], org))
     r.put("Elm: 웅취", elm, r.d[elm:elm + 5], [0x04, bank, *lo_hi(script)])
+    patch_elm_phone_ungchwi(r)
+
+
+def patch_elm_phone_ungchwi(r):
+    """웅취 comes with Elm's call after the Elite Four (user decision 12-07, as the 3rd-generation mods: given after the
+    ending, one text): HallOfFame sets SPECIALCALL_SSTICKET when the ticket was not given yet; ElmPhoneCallerScript's
+    `ifequal SPECIALCALL_SSTICKET, .gift` now goes to a script that gives 웅취 (giveitem, no jingle) unless it is in the
+    bag already and prints ELM_UNG_PHONE instead of the gift text (the ticket is still handed over in the lab).
+    The lab talk of patch_elm_ungchwi stays for saves past that call without 웅취 (ticket given, none in the bag)."""
+    at = r.find("ElmPhoneCallerScript", "1C 14 06 02 ?? ?? 06 03 ?? ?? 06 04 ?? ?? 06 05 ?? ?? 06 08 ?? ??")
+    bank = at // 0x4000
+    gift = r.d[at + 16] | r.d[at + 17] << 8
+    g = bank * 0x4000 + gift - 0x4000
+    assert r.d[g] == 0x4D and r.d[g + 3:g + 7] == bytes([0x9C, 0x00, 0x00, 0x91]), ".gift: writetext / specialphonecall / end"
+    text = alloc_tail(r, "Elm phone: 웅취 text", bank, lambda org: kr_text(r, ELM_UNG_PHONE))
+    script = alloc_tail(r, "ElmPhoneCallerScript (웅취)", bank, lambda org: asm([
+        0x21, UNG_ITEM,                              # checkitem 웅취
+        0x09, ("abs", "has"),                        # iftrue .has
+        0x1F, UNG_ITEM, 0x01,                        # giveitem 웅취
+        "has:", 0x4D, *lo_hi(text),                  # writetext
+        0x9C, 0x00, 0x00, 0x91,                      # specialphonecall SPECIALCALL_NONE / end
+    ], org))
+    r.put("Elm phone: SSTICKET -> 웅취", at + 16, r.d[at + 16:at + 18], lo_hi(script))
 
 
 SQUIRTBOTTLE = 0xAF

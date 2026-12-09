@@ -10,6 +10,12 @@ Cases -> expected key items after the talk (0x19 웅취, 0x44 S.S. Ticket) and E
   after_e4    + Elite Four beaten                                          -> S.S. Ticket, flag set
   ticket      + ticket already given, no 웅취                              -> 웅취
   ticket_ung  + 웅취 already in the bag                                    -> nothing more
+Elm's call after the Elite Four (ElmPhoneCallerScript, SPECIALCALL_SSTICKET -> patch_elm_phone_ungchwi): a second test
+copy whose 웅취 head is `takeitem 웅취 / opentext / farsjump <ElmPhoneCallerScript (웅취)>` (or without takeitem):
+  phone       Elite Four beaten, no 웅취                                    -> 웅취 (given during the call)
+  phone_ung   + 웅취 already in the bag                                    -> 웅취 once, not twice
+Before the ending there is no call (only HallOfFame sets SPECIALCALL_SSTICKET) and the lab talk gives nothing (badges8).
+Not run here: the call ringing by itself after the Hall of Fame (the player must step outside).
 The screens (OUT/NNN.png) show the texts: no "통신 교환으로 진화" question in any case.
 
 Usage: python -X utf8 tools/kr_test/elm.py --rom .build/tradeevo/gold.gbc --log .build/tradeevo/gold.log --name gold --en pokegold
@@ -44,7 +50,10 @@ def main():
     jump = bytes([0x04, eb, (ea + 1) & 0xFF, (ea + 1) >> 8])
     out_dir = REPO / ".build/tradeevo"
     roms = {}
-    for kind, head in (("take", bytes([0x20, UNG, 0x01]) + jump), ("keep", jump)):
+    pb, pa = (int(x, 16) for x in re.search(r"ElmPhoneCallerScript \(웅취\): new code \d+ bytes at (\w+):(\w+)", txt).groups())
+    pjump = bytes([0x48, 0x04, pb, pa & 0xFF, pa >> 8])                     # opentext / farsjump
+    for kind, head in (("take", bytes([0x20, UNG, 0x01]) + jump), ("keep", jump),
+                       ("phone", bytes([0x20, UNG, 0x01]) + pjump), ("phone_keep", pjump)):
         t = bytearray(d)
         t[o:o + len(head)] = head
         roms[kind] = out_dir / f"{a.name}_elm_{kind}.gbc"
@@ -71,6 +80,8 @@ def main():
         "after_e4": ("take", base + [e4], [TICKET], 1),
         "ticket": ("take", base + [e4, tk], [UNG], 1),
         "ticket_ung": ("keep", base + [e4, tk], [UNG], 1),
+        "phone": ("phone", base + [e4], [UNG], 0),
+        "phone_ung": ("phone_keep", base + [e4], [UNG], 0),
     }
     bad = 0
     for case, (kind, writes, keys, flag) in cases.items():
