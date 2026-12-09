@@ -48,11 +48,16 @@ LEGEND_CRY = {144: "갸오오!!", 145: "으갸아아!!", 146: "갸오오!!", 150
 # 웅취 (3rd-generation mods' key item, user decision 2026-11-24: Elm gives it after the ending, roaming stays as is)
 UNG_ITEM = 0x19                                  # ITEM_19: unused slot (name '?', no effect)
 UNG_NAME = "웅취"
-UNG_DESC = ["풀숲에서 쓰면 배회하는", "전설의 포켓몬이 나온다"]
+UNG_DESC = "오박사의 웅취, 매혹적이다."            # 모든 판 같은 문구(사용자 결정 12-09, REA_repo reports/mod_unify.md 5절), 한 줄
 ELM_UNG = ["공박사『", TX_PLAYER, "군!", TX_LINE, "챔피언이 되었다며?", TX_PARA, "축하 선물로 내가 연구하던",
            TX_LINE, "웅취를 주마!"]
 ELM_UNG_AFTER = ["공박사『풀숲에서 웅취를 쓰면", TX_LINE, "아직 돌아다니는 전설의", TX_CONT, "포켓몬이 바로 나타날 거야!"]
-UNG_USE = ["오박사의 웅취를", TX_LINE, "잔뜩 풍겼다!"]   # 3세대 판 문구에 맞춤(사용자 결정 11-30)
+UNG_USE = ["오박사의 웅취를", TX_LINE, "가득 풍겼다!"]   # 모든 판 같은 문구(사용자 결정 12-09)
+# roaming battle texts (same as the 3rd-generation mods, user decision 12-09); TX_USER = <USER>, battle texts end in TX_PROMPT
+TX_USER, TX_PROMPT, TX_END, TX_RAM = 0x54, 0x5F, 0x50, 0x01
+UNG_APPEAR = ["전설의 포켓몬 ", "@name", "이(가)", TX_LINE, "웅취에 홀려 나타났다!", TX_PROMPT]
+UNG_INLOVE = [TX_USER, "은(는) 웅취에", TX_LINE, "빠졌다!", TX_PROMPT]
+UNG_IMMOBILE = [TX_USER, "은(는) 웅취에", TX_LINE, "빠져 움직일 수 없다!", TX_PROMPT]
 UNG_NONE = ["웅취에 끌려오는", TX_LINE, "포켓몬이 없다"]
 UNG_NOT_HERE = ["여기서는 웅취를", TX_LINE, "쓸 수 없다"]
 # fossil Pokémon gift (user decision 2026-11-24: get them without trading, from the start) — Ruins of Alph research center
@@ -971,7 +976,7 @@ def patch_ungchwi(r):
     # description
     pd = r.find("PrintItemDescription", "D5 21 ?? ?? FA ?? ?? 3D 4F 06 00 09 09 3E ?? CD")
     db_, dt = r.d[pd + 14], r.d[pd + 2] | r.d[pd + 3] << 8
-    desc = alloc_tail(r, "웅취: description", db_, lambda org: d(UNG_DESC[0]) + bytes([NEXT]) + d(UNG_DESC[1]) + b"\x50")
+    desc = alloc_tail(r, "웅취: description", db_, lambda org: d(UNG_DESC) + b"\x50")
     e = db_ * 0x4000 + dt - 0x4000 + 2 * (UNG_ITEM - 1)
     r.put("웅취: description pointer", e, r.d[e:e + 2], lo_hi(desc))
     # attributes = Squirtbottle's (key item, can't toss, field use closes the bag)
@@ -1047,6 +1052,42 @@ def patch_roam_love(r):
         "normal:", 0xFA, *lo_hi(mode), 0x3D, 0xC9,                    # original: ld a,[wBattleMode] / dec a
     ], org))
     r.put("roam love: TryEnemyFlee head", flee, r.d[flee:flee + 4], [0xCD, *lo_hi(new)])
+    return btype, enemy_sub1
+
+
+def patch_roam_texts(r, btype, enemy_sub1):
+    """Roaming battles (BATTLETYPE_ROAMING) print the 웅취 texts of the 3rd-generation mods: the start message
+    (BattleStartMessage's `ld hl, WildPokemonAppearedText`) and the enemy's two infatuation texts (the enemy half of
+    CheckEnemyTurn: `ld hl, InLoveWithText` / `ld hl, InfatuationText`). Each `ld hl, <text>` becomes a call to a
+    routine in the same bank that loads the original text, or the 웅취 text when wBattleType is ROAMING; the new texts
+    live in the battle text bank (0x40, where StdBattleTextbox prints from). Real Attract and other battles keep the
+    original texts."""
+    tb = 0x40
+    def text(name, parts, ram=None):
+        enc = charmap(r.d)
+        body = b"".join(bytes([TX_END, *ram, TX_START]) if x == "@name" else enc(x) if isinstance(x, str) else bytes([x])
+                        for x in parts)
+        return alloc_tail(r, f"roam text: {name}", tb, lambda org: bytes([TX_START]) + body)
+
+    def hook(name, off, bank, new_text):
+        orig = r.d[off + 1:off + 3]
+        code = alloc_tail(r, f"roam text: {name} hook", bank, lambda org: bytes(
+            [0x21, *orig, 0xFA, *lo_hi(btype), 0xFE, 0x05, 0xC0, 0x21, *lo_hi(new_text), 0xC9]))
+        r.put(f"roam text: {name}", off, r.d[off:off + 3], [0xCD, *lo_hi(code)])
+
+    # BattleStartMessage: ld hl,PokemonFellFromTreeText / cp BATTLETYPE_TREE / jr z / ld hl,WildPokemonAppearedText / push hl
+    st = r.find("WildPokemonAppearedText", "21 ?? ?? FE 08 28 03 21 ?? ?? E5 3E ?? 21 ?? ?? CF") + 7
+    at = tb * 0x4000 + (r.d[st + 1] | r.d[st + 2] << 8) - 0x4000
+    raw = bytes(r.d[at:at + 40])
+    k = raw.index(TX_END) + 1
+    assert raw[k] == TX_RAM, "WildPokemonAppearedText: text_ram after the first line"
+    hook("appear", st, 0x0F, text("appear", UNG_APPEAR, ram=raw[k:k + 3]))
+    # CheckEnemyTurn: ld a,[wEnemySubStatus1] / add a / jr nc / ld hl,InLoveWithText ... ld hl,InfatuationText
+    e = r.find("enemy InLoveWithText", f"FA {enemy_sub1 & 0xFF:02X} {enemy_sub1 >> 8:02X} 87 30 ?? 21") + 6
+    hook("in love", e, e // 0x4000, text("in love", UNG_INLOVE))
+    f = r.d.index(bytes([0xFE, 0x80, 0x38, 0x0C, 0x21]), e) + 4
+    assert f - e < 0x30, "enemy InfatuationText"
+    hook("immobile", f, e // 0x4000, text("immobile", UNG_IMMOBILE))
 
 
 HAPPINESS_START = 220   # user decision 11-30: every new Pokémon starts at 220 so the next level-up can evolve by friendship
@@ -1249,7 +1290,7 @@ def main():
     patch_trade_evo_levelup(r)
     patch_elm_ungchwi(r)
     patch_ungchwi(r)
-    patch_roam_love(r)
+    patch_roam_texts(r, *patch_roam_love(r))
     patch_happiness(r)
     patch_fossil_gift(r)
     patch_evo_mart(r)
