@@ -200,7 +200,7 @@
     // and a real save has check value 99 at bank 1 $A008 (ValidateSave in both ROMs)
     const GB2_SAVE = { data: [0x2000, 0x8000], check: [0x2008, 99] };
     const GAMES = {
-      yellow:    { name: '옐로',       rom: 'yellow-gb-test.gbc', slot: 'gb_yellow', frame: null, c1: '#f7d348', c2: '#d9a514', gb1: true, save: { data: [0x2000, 0x8000] } },
+      yellow:    { name: '옐로',       rom: 'yellow.gba',    slot: 'yellow',    frame: 'gba', c1: '#f7d348', c2: '#d9a514' },
       gold:      { name: '골드',       rom: 'gold.gbc',      slot: 'kr',        frame: null, c1: '#e7c55a', c2: '#b38a1c', save: GB2_SAVE },
       silver:    { name: '실버',       rom: 'silver.gbc',    slot: 'kr_silver', frame: null, c1: '#dfe3e8', c2: '#9ea6af', save: GB2_SAVE },
       ruby:      { name: '루비',       rom: 'ruby.gba',      slot: 'ruby',      frame: 'gba', c1: '#d7404c', c2: '#8e1422' },
@@ -516,16 +516,6 @@
     // becomes `sent` (the scratch written on the title screen, long before the game can be saved).
     // Starting a new game clears the active box count in bank 1 ($ADAE), so that goes up once.
     let sent = null;
-    function validSave(data) {
-      if (!data) return false;
-      if (G.gb1) {
-        if (data.length <= 0x3523) return false;
-        let sum = 0;
-        for (let i = 0x2598; i < 0x3523; i++) sum = (sum + data[i]) & 0xff;
-        return data[0x3523] === (sum ^ 0xff);
-      }
-      return !G.save || data[G.save.check[0]] === G.save.check[1];
-    }
     function sameGameData(a, b) {
       const [lo, hi] = G.save.data;
       if (!b || a.length < hi || b.length < hi) return false;
@@ -535,7 +525,6 @@
     async function upload(force) {
       const data = M.getSave();
       if (!data || !data.length) return;
-      if (G.gb1 && !validSave(data)) return;
       if (G.save && !force) {
         if (!sent) { sent = data.slice(); return; }
         if (sameGameData(data, sent)) return;
@@ -677,7 +666,7 @@
       // a save the server does not have yet (played on this device while offline) goes up now
       // (Gold/Silver: only a real save, not blank or leftover save RAM)
       const local = M.getSave();
-      if (srv === null && local?.some((b) => b !== 0xff && b !== 0) && validSave(local)) upload(true);
+      if (srv === null && local?.some((b) => b !== 0xff && b !== 0) && (!G.save || local[G.save.check[0]] === G.save.check[1])) upload(true);
       $('#fadein').classList.add('off');
     })();
 
@@ -785,7 +774,6 @@
           let d = null;
           try { d = withTail(gm.getSaveFile()); } catch (_) {}
           if (!d || !d.length || d.every((b) => b === 0xff) || d.every((b) => b === 0)) return;
-          if (G.gb1 && !validSave(d)) return;
           if (sent && sent.length === d.length && sent.every((b, i) => b === d[i])) return;
           if (G.save && sent && sameGameData(d, sent)) return;   // Gold/Silver scratch bank only (see upload)
           uploadNds(d);
