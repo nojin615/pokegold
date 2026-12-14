@@ -46,6 +46,9 @@ DEF wGuideSkip    EQU wStringBuffer1
 DEF wGuideSpecies EQU wStringBuffer1 + 1
 DEF wGuideLines   EQU wStringBuffer1 + 2
 DEF wGuideEntry   EQU wStringBuffer1 + 3   ; 2 bytes
+DEF wWildCaught   EQU wStringBuffer1 + 5
+DEF wWildUncaught EQU wStringBuffer1 + 6
+DEF wWildRows     EQU wStringBuffer1 + 7
 
 SECTION "KRGuideBank4", ROMX[BANK4_FREE], BANK[4]
 
@@ -413,7 +416,7 @@ Pager:
 
 ; 이 맵 출현: the map's table pages (kr_guide.py wild_pages — made at build time, in the WILD banks): FindWild gives the
 ; bank and the page list (db pages / per page dw title, body, marks); each screen is drawn with FarPlaceString (bank 0) and the
-; marks list (db line, species ... $FF) puts MARK_TILE before every caught species (column 1 of body line `line`)
+; marks blocks contain full candidates and (line, species) rows, ending in 0; draw caught marks and live percentages.
 PageWild:
 	ld hl, WildIndex
 	ld de, .texts
@@ -510,9 +513,38 @@ WildScreen:                            ; c = page -> carry when more pages follo
 	ld l, e
 .mark
 	ld a, [wGuideSpecies]
+	call GetFarByte                    ; candidate count, or 0 at end
+	and a
+	jp z, .marks_done
+	inc hl
+	ld [wGuideSkip], a
+	xor a
+	ld [wWildCaught], a
+	ld [wWildUncaught], a
+.candidate
+	ld a, [wGuideSpecies]
 	call GetFarByte
-	cp $FF
-	jr z, .marks_done
+	inc hl
+	push hl
+	dec a
+	call CheckCaught                    ; clobbers bc, de, hl
+	ld hl, wWildCaught
+	jr nz, .candidate_count
+	ld hl, wWildUncaught
+.candidate_count
+	inc [hl]
+	pop hl
+	ld a, [wGuideSkip]
+	dec a
+	ld [wGuideSkip], a
+	jr nz, .candidate
+	ld a, [wGuideSpecies]
+	call GetFarByte                    ; number of rows in this block
+	inc hl
+	ld [wWildRows], a
+.row_next
+	ld a, [wGuideSpecies]
+	call GetFarByte                    ; body line
 	inc hl
 	push hl
 	ld hl, wTilemap + SCREEN_W * WILD_BODY_ROW + 1
@@ -535,17 +567,90 @@ WildScreen:                            ; c = page -> carry when more pages follo
 	dec a
 	call CheckCaught
 	pop bc
-	pop hl
-	jr z, .mark
+	jr z, .uncaught
 	ld a, MARK_TILE
 	ld [bc], a
-	jr .mark
+	push bc
+	ld a, [wWildUncaught]
+	and a
+	ld a, 50
+	jr nz, .caught_base
+	ld a, 100
+.caught_base
+	ld b, a
+	ld a, [wWildCaught]
+	jr .calculate
+.uncaught
+	push bc
+	ld a, [wWildCaught]
+	and a
+	ld a, 50
+	jr nz, .uncaught_base
+	ld a, 100
+.uncaught_base
+	ld b, a
+	ld a, [wWildUncaught]
+.calculate
+	ld c, a                            ; denominator
+	ld a, b                            ; numerator
+	ld b, 0                            ; quotient
+.divide
+	cp c
+	jr c, .divided
+	sub c
+	inc b
+	jr .divide
+.divided
+	ld a, b
+	pop hl                             ; row's mark tile
+	call WildPercent
+	pop hl                             ; next row in block
+	ld a, [wWildRows]
+	dec a
+	ld [wWildRows], a
+	jp nz, .row_next
+	jp .mark
 .marks_done
 	pop bc
 	ld a, c
 	inc a
 	ld hl, wGuideLines
 	cp [hl]                            ; carry when c + 1 < pages
+	ret
+
+WildPercent:                           ; a=0..100, hl=row mark tile
+	ld b, a
+	ld de, 14
+	add hl, de                         ; four right-aligned number tiles
+	ld a, BLANK_TILE
+	ld [hli], a
+	ld [hli], a
+	ld [hli], a
+	ld [hl], a
+	ld a, b
+	ld c, 0
+.tens
+	cp 10
+	jr c, .units
+	sub 10
+	inc c
+	jr .tens
+.units
+	add DIGIT_0
+	ld [hld], a
+	ld a, c
+	and a
+	ret z
+	cp 10
+	jr c, .write_tens
+	ld a, DIGIT_0
+	ld [hld], a
+	ld a, DIGIT_0 + 1
+	ld [hl], a
+	ret
+.write_tens
+	add DIGIT_0
+	ld [hl], a
 	ret
 
 FarWord:                               ; de = the word at [wGuideSpecies]:hl, hl += 2

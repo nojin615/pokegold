@@ -426,7 +426,7 @@ def fish_rods(repo):
 
 
 def wild_sections(f, g, n, env, fish, ftimes, trim=True):
-    """[(label, [(species id, min level, max level, percent)])] of one map in screen order.
+    """[(label, [(species, min level, max level, percent, full candidates)])] in screen order.
 
     trim (user 2026-12-07 "페이지가 엄청 길더라고" — every release): lists that are the same are written once under a joined
     label (아침·낮, 낡은·좋은), a species that is in every time of day is written under the first one only (아침), and a
@@ -439,13 +439,14 @@ def wild_sections(f, g, n, env, fish, ftimes, trim=True):
     out = []
 
     def even(slots):
-        """mod rule (kr_patch patch_even_odds): every distinct species of the table has the same chance"""
+        """Keep the full candidate set on each row before any display trimming."""
         rows = {}
         for lv, sp in slots:
             if sp:
                 lo, hi = rows.get(sp, (lv, lv))
                 rows[sp] = (min(lo, lv), max(hi, lv))
-        return [(sp, lo, hi, 100 // len(rows)) for sp, (lo, hi) in rows.items()]
+        candidates = tuple(rows)
+        return [(sp, lo, hi, 100 // len(rows), candidates) for sp, (lo, hi) in rows.items()]
 
     def merge(entries):
         rows = {}
@@ -497,7 +498,8 @@ def wild_sections(f, g, n, env, fish, ftimes, trim=True):
                     nite.append((pct, sid[what], lv))
             # every distinct species of the rod (time groups resolved) has the same chance — kr_patch patch_even_fish_tree,
             # user report 2026-11-24
-            rods.append(tuple([(sp, lo, hi, 100 // len(rows)) for sp, lo, hi, _ in rows] for rows in (merge(day), merge(nite))))
+            rods.append(tuple([(sp, lo, hi, 100 // len(rows), tuple(r[0] for r in rows))
+                               for sp, lo, hi, _ in rows] for rows in (merge(day), merge(nite))))
         groups = groups_of(("낡은", "좋은", "대단한"), rods)
         drop_common(groups, lambda dn: {r[0] for rows in dn for r in rows},
                     lambda dn, c: tuple([r for r in rows if r[0] not in c] for rows in dn))
@@ -516,17 +518,17 @@ def wild_pages(sections, place, names, enc, single):
 
     def pad(raw, w):
         return raw + b"\x7f" * (w - width(raw))
-    lines = []                                   # (kind, raw, species)
+    lines = []                                   # (kind, raw, species, full candidates)
     for label, rows in sections:
         head = enc(label)
         assert width(head) + 2 <= WILD_COLS, label
-        lines.append(("head", pad(head, WILD_COLS - 2) + enc(PCT_HEAD), None))
-        for sp, lo, hi, pct in rows:
+        lines.append(("head", pad(head, WILD_COLS - 2) + enc(PCT_HEAD), None, ()))
+        for sp, lo, hi, pct, candidates in rows:
             lv = asc("Lv" + (f"{lo}" if lo == hi else f"{lo}-{hi}"))
             p = asc(str(pct))
             raw = b"\x7f" + pad(names[sp][0], 5) + b"\x7f" + pad(lv, 7) + b"\x7f" * (4 - width(p)) + p
             assert width(raw) == WILD_COLS, (sp, lo, hi, pct)
-            lines.append(("sp", raw, sp))
+            lines.append(("sp", raw, sp, candidates))
     screens, i = [], 0
     while i < len(lines):
         cur = []
@@ -547,8 +549,15 @@ def wild_pages(sections, place, names, enc, single):
         num = asc(f"{k + 1}/{len(screens)}")
         title = base if width(base) + 1 + width(num) <= WILD_COLS - 1 else place
         title = pad(title, WILD_COLS - 1 - width(num)) + num
-        body = bytes([NEXT]).join(raw for _, raw, _ in cur)
-        marks = b"".join(bytes([ln, sp]) for ln, (kind, _, sp) in enumerate(cur) if kind == "sp") + b"\xff"
+        body = bytes([NEXT]).join(raw for _, raw, _, _ in cur)
+        groups = {}
+        for ln, (kind, _, sp, candidates) in enumerate(cur):
+            if kind == "sp":
+                assert 1 <= len(candidates) <= 8 and sp in candidates
+                groups.setdefault(candidates, []).append((ln, sp))
+        marks = b"".join(bytes([len(candidates), *candidates, len(entries)]) +
+                         b"".join(bytes([ln, sp]) for ln, sp in entries)
+                         for candidates, entries in groups.items()) + b"\x00"
         out.append((title, body, marks))
     return out
 
@@ -612,7 +621,7 @@ def town_pages(f, names, enc, single):
             title = f.place[lm] + b"\x7f" + enc("소개")
             title = title + b"\x7f" * (WILD_COLS - 1 - width(title) - width(num)) + num
             body = bytes([NEXT]).join(x for w in cur for x in w)
-            pages.append((title, body, b"\xff"))
+            pages.append((title, body, b"\x00"))
         out[lm] = pages
     return out
 

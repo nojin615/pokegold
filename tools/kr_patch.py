@@ -738,98 +738,119 @@ def patch_trade_shiny(r):
         r.put(f"trades: {k} dvs", e + 14, r.d[e + 14:e + 16], [atk << 4 | 0xA, 0xAA])
 
 
-def patch_even_odds(r):
-    """ChooseWildEncounter: the probability bracket loop is replaced by an even species pick
-    (same logic as the English engine/overworld/wildmons.asm). Bank $0A has only 56 free bytes,
-    so the first part stays in place of the old loop (21 bytes) and jumps to the rest in the tail.
-    Water tables start with 60 (grass with 30) — that tells the slot count without CheckOnWater."""
-    off = r.find("even odds", "E5 CD ?? ?? FE 64 30 F9 3C 47 62 6B 2A B8 30 03 23 18 F9 4E 06 00 E1")
-    site, back, rnd = gb_addr(off + 1), gb_addr(off + 22), KR2["Random"]
-    tail = {}
+def alloc_wild_caught_check(r):
+    """Allocate the caught-status helper for the wild picker.
 
+    Input C is a one-based species. Return Z for uncaught, NZ for caught;
+    BC, DE and HL are preserved. The caller must exclude species zero.
+    """
+    caught = r.find("wild priority: CheckCaughtMon", "4F 21 ?? ?? 06 02 18 ?? 4F 21")
+    assert caught < 0x4000, "wild priority: CheckCaughtMon must be callable from ROM0"
+    return alloc_tail(r, "wild priority: caught helper", 0x44, lambda org: bytes([
+        0xC5, 0xD5, 0xE5,  # push bc / de / hl
+        0x79, 0x3D, 0xCD, *lo_hi(caught),  # ld a,c / dec a / call CheckCaughtMon
+        0xE1, 0xD1, 0xC1, 0xC9,  # pop hl / de / bc / ret (flags preserved)
+    ]))
+
+
+def alloc_wild_picker(r, caught):
+    """DE = stack species buffer, B = slot count; returns C = slot index.
+
+    FarCall ($08) preserves returned BC and flags but clobbers A; HL is the
+    target address, so DE carries the buffer. CheckCaughtMon's predef restores
+    the ROM bank; the helper preserves BC, DE and HL and returns status in Z.
+    """
+    rnd = KR2["Random"]
+    return alloc_tail(r, "wild priority: picker", 0x44, lambda org: asm([
+        0xD5, 0xC5, 0x62, 0x6B, 0x16, 0x00,  # save buffer/count; hl=buffer, d=group mask
+        "scan:", 0x4E, 0xCD, *lo_hi(caught), 0x7A,
+        ("jr", 0x28, "uncaught"), 0xF6, 0x02, ("jr", 0x18, "seen"),
+        "uncaught:", 0xF6, 0x01,
+        "seen:", 0x57, 0x23, 0x05, ("jr", 0x20, "scan"),
+        0xC1, 0xE1, 0x7A, 0xFE, 0x03, ("jr", 0x28, "both"),
+        0x1E, 0x02, ("jr", 0x18, "pick"),  # e=2: do not filter
+        "both:", 0xCD, *lo_hi(rnd), 0xE6, 0x01, 0x5F,  # e=0 uncaught, 1 caught
+        # High byte of Random * B, without a rejection redraw. Preserve the
+        # buffer pointer and the selected caught group while multiplying.
+        "pick:", 0xCD, *lo_hi(rnd), 0xE5, 0xD5, 0x5F, 0x16, 0x00,
+        0x21, 0x00, 0x00, 0x48,
+        "multiply:", 0x19, 0x0D, ("jr", 0x20, "multiply"),
+        0x7C, 0xD1, 0xE1,
+        0x4F, 0xE5, 0xC5, 0x06, 0x00, 0x09, 0x4E, 0x51,
+        0xCD, *lo_hi(caught), 0xC1, 0xE1,  # d=species, c=slot; status in a
+        0xA7, ("jr", 0x28, "picked_uncaught"),
+        0x7B, 0xA7, ("jr", 0x28, "pick"), ("jr", 0x18, "count"),
+        "picked_uncaught:", 0x7B, 0xFE, 0x01, ("jr", 0x28, "pick"),
+        "count:", 0xE5, 0xC5, 0x0E, 0x00,
+        "count_loop:", 0x2A, 0xBA, ("jr", 0x20, "next"), 0x0C,
+        "next:", 0x05, ("jr", 0x20, "count_loop"),
+        0x79, 0xFE, 0x01, ("jr", 0x28, "single"),
+        0xCD, *lo_hi(rnd),
+        "mod:", 0xB9, ("jr", 0x38, "mod_done"), 0x91, ("jr", 0x18, "mod"),
+        "mod_done:", 0xC1, 0xE1, 0xA7, ("jr", 0x20, "pick"), 0xC9,
+        "single:", 0xC1, 0xE1, 0xC9,
+    ], org))
+
+
+def patch_even_odds(r, picker):
+    """Copy grass/water species to the stack and use the caught-priority picker."""
+    off = r.find("even odds", "E5 CD ?? ?? FE 64 30 F9 3C 47 62 6B 2A B8 30 03 23 18 F9 4E 06 00 E1")
+    site, back = gb_addr(off + 1), gb_addr(off + 22)
     def rest(org):
         return asm([
-            0xF8, 0x00, 0x2A, 0x66, 0x6F,                    # ld hl,sp+0 (wild data pushed) / ld a,[hli] / ld h,[hl] / ld l,a
-            0xE5, 0x16, 0x00, 0x19, 0x19, 0x23, 0x7E, 0xE1,  # push hl / ld d,0 / add hl,de x2 / inc hl / ld a,[hl] / pop hl
-            0xD5, 0x5F, 0x16, 0x00, 0x48, 0x23,              # push de / ld e,a / ld d,0 / ld c,b / inc hl
-            "cnt:", 0x2A, 0xBB, ("jr", 0x20, "nx"), 0x14,
-            "nx:", 0x23, 0x0D, ("jr", 0x20, "cnt"),
-            0xCD, *lo_hi(rnd),
-            "mod:", 0xBA, ("jr", 0x38, "md"), 0x92, ("jr", 0x18, "mod"),
-            "md:", 0xA7, 0xD1, 0xC2, *lo_hi(site + 9),       # and a / pop de / jp nz, .rand
-            0x7B, 0x87, 0x4F, 0x06, 0x00, 0xC3, *lo_hi(back),
+            0x1A, 0xFE, 60, 0x06, 0x03, ("jr", 0x28, "sized"), 0x06, 0x07,
+            "sized:", 0xE8, 0xF8, 0xF8, 0x08, 0x2A, 0x66, 0x6F, 0x23,
+            0x54, 0x5D, 0xF8, 0x00, 0x48,
+            "copy:", 0x1A, 0x22, 0x13, 0x13, 0x0D, ("jr", 0x20, "copy"),
+            0xF8, 0x00, 0x54, 0x5D, 0x21, *lo_hi(picker), 0x3E, 0x44, 0xCF,
+            0xE8, 0x08, 0x79, 0x87, 0x4F, 0x06, 0x00, 0xC3, *lo_hi(back),
         ], org)
-    t = alloc_tail(r, "even odds (rest)", off // 0x4000, rest)
-    first = asm([
-        0x1A, 0xFE, 60, 0x06, 0x03, ("jr", 0x28, "go"), 0x06, 0x07,
-        "go:", 0xCD, *lo_hi(rnd), 0xE6, 0x07, 0xB8, ("jr", 0x30, "go"),
-        0x5F, 0xC3, *lo_hi(t),
-    ], site)
-    assert len(first) == 21 and first[9] == 0xCD, "even odds: .rand must be at site+9"
-    r.put("even odds", off + 1, r.d[off + 1:off + 22], first)
+    t = alloc_tail(r, "wild priority: grass/water", off // 0x4000, rest)
+    r.put("even odds", off + 1, r.d[off + 1:off + 22], [0xC3, *lo_hi(t)])
 
 
-def even_list_pick(rnd, back, entry_size, terminal, key_level):
-    """asm items: hl = list of `entry_size`-byte entries (chance, species, level[, …]) — pick an entry so that every
-    distinct key (species; with key_level, species 0 = a time group also keyed by its level byte) has the same chance:
-    a random entry, kept with chance 1/(entries with the same key) (as patch_even_odds). `terminal`: 'last' = the
-    entry whose chance byte is 0xFF is the last one (fishing, cumulative 100 percent), 'end' = an 0xFF entry ends the
-    list and is not one (TreeMons -1). Jumps to `back` with hl = the picked entry's chance byte."""
-    skip = [0x23] * (entry_size - 1)
+def priority_list_pick(rnd, back, picker, terminal, key_items):
+    """Copy resolved list species to a stack buffer, then return the selected entry."""
     if terminal == "last":
-        count = ["cnt:", 0x2A, *skip, 0x04, 0x3C, ("jr", 0x20, "cnt")]                 # ld a,[hli] / skip / inc b / inc a
+        count = ["cnt:", 0x2A, 0x23, 0x23, 0x04, 0x3C, ("jr", 0x20, "cnt")]
     else:
-        count = ["cnt:", 0x7E, 0x3C, ("jr", 0x28, "cntd"), *([0x23] * entry_size), 0x04, ("jr", 0x18, "cnt"), "cntd:"]
-    same = [0x23, 0x2A, 0xBA, ("jr", 0x20, "nk")]                                     # inc hl / ld a,[hli] / cp d / jr nz
-    if key_level:
-        same += [0xA7, ("jr", 0x20, "y"), 0x7E, 0xBB, ("jr", 0x20, "nk")]             # and a / jr nz,.y / ld a,[hl] / cp e
-    mul = [0x87, 0x81] if entry_size == 3 else [0x87, 0x87, 0x91]                     # a*3 / a*4 - 1 … (only 3 used)
-    assert entry_size == 3
+        count = ["cnt:", 0x7E, 0x3C, ("jr", 0x28, "cntd"), 0x23, 0x23, 0x23, 0x04, ("jr", 0x18, "cnt"), "cntd:"]
     return [
-        0xE5, 0x06, 0x00, *count,                                    # push hl (list) / b = number of entries
-        0x78, 0xA7, ("jr", 0x20, "pick"), 0xE1, 0xC3, *lo_hi(back),  # none: hl = list (its 0xFF ends it)
-        "pick:", 0xCD, *lo_hi(rnd), 0xE6, 0x07, 0xB8, ("jr", 0x30, "pick"),
-        0xE1, 0xE5, 0x4F, *mul, 0x5F, 0x16, 0x00, 0x19, 0xE5,       # hl = list + 3 * index, push entry
-        0x23, 0x2A, 0x57, 0x5E,                                      # d = species, e = level
-        0xF8, 0x02, 0x2A, 0x66, 0x6F,                                # hl = list (ld hl,sp+2)
-        0xC5, 0x0E, 0x00,                                            # push bc / c = same-key count
-        "k:", *same, "y:", 0x0C, "nk:", *([0x23] * (entry_size - 2)), 0x05, ("jr", 0x20, "k"),
-        0xCD, *lo_hi(rnd),
-        "mod:", 0xB9, ("jr", 0x38, "md"), 0x91, ("jr", 0x18, "mod"),  # a mod c
-        "md:", 0xC1, 0xE1, 0xA7, ("jr", 0x20, "pick"),                # pop bc / pop hl (entry) / not 0 → again
-        0xD1, 0xC3, *lo_hi(back),                                    # pop de (list) / jp back
+        0xE5, 0x06, 0x00, *count, 0x78, 0xA7, ("jr", 0x20, "nonempty"),
+        0xE1, 0xC3, *lo_hi(back),
+        "nonempty:", 0xE8, 0xF8, 0xF8, 0x00, 0x54, 0x5D,
+        0xF8, 0x08, 0x2A, 0x66, 0x6F, 0x48,
+        "copy:", 0xCD, ("abs", "key"), 0x12, 0x13, 0x23, 0x23, 0x23,
+        0x0D, ("jr", 0x20, "copy"),
+        0xF8, 0x00, 0x54, 0x5D, 0x21, *lo_hi(picker), 0x3E, 0x44, 0xCF,
+        0xE8, 0x08, 0xE1, 0x79, 0x87, 0x81, 0x5F, 0x16, 0x00, 0x19,
+        0xC3, *lo_hi(back), *key_items,
     ]
 
 
-def even_fish_pick(rnd, back, tfg, tod):
-    """Fishing: like even_list_pick, but an entry's key is its species now — a time-group entry (species 0) is resolved
-    through TimeFishGroups with the time of day as .TimeEncounter does, so a time group's species that is also a normal
-    entry of the rod is not counted twice (Route 42 Good Rod: Goldeen would be 2/3)."""
-    return [
-        0xE5, 0x06, 0x00, "cnt:", 0x2A, 0x23, 0x23, 0x04, 0x3C, ("jr", 0x20, "cnt"),   # push hl / b = entries
-        "pick:", 0xCD, *lo_hi(rnd), 0xE6, 0x07, 0xB8, ("jr", 0x30, "pick"),
-        0xE1, 0xE5, 0x4F, 0x87, 0x81, 0x5F, 0x16, 0x00, 0x19, 0xE5,                  # hl = entry, push entry
-        0xCD, ("abs", "key"), 0x57,                                                   # d = its species now
-        0xF8, 0x02, 0x2A, 0x66, 0x6F, 0xC5, 0x0E, 0x00,                               # hl = list / push bc / c = 0
-        "k:", 0xCD, ("abs", "key"), 0xBA, ("jr", 0x20, "nk"), 0x0C,                   # same species: c++
-        "nk:", 0x23, 0x23, 0x23, 0x05, ("jr", 0x20, "k"),
-        0xCD, *lo_hi(rnd),
-        "mod:", 0xB9, ("jr", 0x38, "md"), 0x91, ("jr", 0x18, "mod"),
-        "md:", 0xC1, 0xE1, 0xA7, ("jr", 0x20, "pick"),
-        0xD1, 0xC3, *lo_hi(back),
-        # key: hl = entry → a = species (time group by the time of day); hl, de kept
+def even_list_pick(rnd, back, entry_size, terminal, key_level, picker):
+    """Tree and rock list: choose a species by caught group, then a matching slot."""
+    assert entry_size == 3 and not key_level
+    return priority_list_pick(rnd, back, picker, terminal,
+                              ["key:", 0xE5, 0x23, 0x7E, 0xE1, 0xC9])
+
+
+def even_fish_pick(rnd, back, tfg, tod, picker):
+    """Fishing: resolve time-group entries before choosing by caught species."""
+    return priority_list_pick(rnd, back, picker, "last", [
         "key:", 0xE5, 0x23, 0x2A, 0xA7, ("jr", 0x20, "kr"), 0xD5, 0x5E, 0x16, 0x00,
         0x21, *lo_hi(tfg), 0x19, 0x19, 0x19, 0x19,
         0xFA, *lo_hi(tod), 0xE6, 0x03, 0xFE, 0x02, ("jr", 0x38, "kt"), 0x23, 0x23,
         "kt:", 0x7E, 0xD1, "kr:", 0xE1, 0xC9,
-    ]
+    ])
 
 
-def patch_even_fish_tree(r):
-    """Fishing (Fish.loop) and headbutt / Rock Smash (SelectTreeMon.loop) picked by each entry's chance; now every
-    distinct species of the rod's or tree's list has the same chance, as grass and water (user report 2026-11-24 —
-    the 'this map' guide page showed 좋은낚싯대 35/35/20/10). Time-group fishing entries (species 0) count by their
-    group (level byte)."""
+def patch_even_fish_tree(r, picker):
+    """Apply caught-group priority to fishing and tree/rock lists.
+
+    Time-group fishing entries are resolved to their current species first.
+    The existing Bug-Catching Contest modification below is unchanged.
+    """
     rnd = KR2["Random"]
     fish = r.find("Fish .loop", "CD 3B 31 BE 28 07 38 05 23 23 23 18 F6 23 2A 57 A7 CC")
     back = gb_addr(fish + 13)                                        # .ok: inc hl (hl = chance byte)
@@ -837,11 +858,11 @@ def patch_even_fish_tree(r):
     te = (fish // 0x4000) * 0x4000 + (r.d[te] | r.d[te + 1] << 8) - 0x4000
     assert r.d[te:te + 3] == bytes([0x5E, 0x16, 0x00]) and r.d[te + 3] == 0x21 and r.d[te + 10] == 0xFA, "fish .TimeEncounter"
     tfg, tod = r.d[te + 4] | r.d[te + 5] << 8, r.d[te + 11] | r.d[te + 12] << 8   # TimeFishGroups, wTimeOfDay
-    t = alloc_tail(r, "even fishing", fish // 0x4000, lambda org: asm(even_fish_pick(rnd, back, tfg, tod), org))
+    t = alloc_tail(r, "even fishing", fish // 0x4000, lambda org: asm(even_fish_pick(rnd, back, tfg, tod, picker), org))
     r.put("even fishing", fish, r.d[fish:fish + 13], [0xC3, *lo_hi(t)])
     tree = r.find("SelectTreeMon .loop", "3E 64 CD ?? ?? 96 38 05 23 23 23 18 F8 2A FE FF")
     back = gb_addr(tree + 13)                                        # .ok: ld a,[hli] / cp -1
-    t = alloc_tail(r, "even trees", tree // 0x4000, lambda org: asm(even_list_pick(rnd, back, 3, "end", False), org))
+    t = alloc_tail(r, "even trees", tree // 0x4000, lambda org: asm(even_list_pick(rnd, back, 3, "end", False, picker), org))
     r.put("even trees", tree, r.d[tree:tree + 13], [0xC3, *lo_hi(t)])
     # Bug-Catching Contest (ChooseWildEncounter_BugContest, user decision 2026-11-24): ContestMons entries (percent, species,
     # min, max) are all different species, so a random entry is an even species pick
@@ -1311,8 +1332,10 @@ def main():
     patch_exp5(r)
     patch_money5(r)
     patch_catch(r)
-    patch_even_odds(r)
-    patch_even_fish_tree(r)
+    caught = alloc_wild_caught_check(r)
+    picker = alloc_wild_picker(r, caught)
+    patch_even_odds(r, picker)
+    patch_even_fish_tree(r, picker)
     patch_trees(r)
     patch_trade_evo_levelup(r)
     patch_elm_ungchwi(r)
