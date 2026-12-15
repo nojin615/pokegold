@@ -198,9 +198,12 @@
 
     // Korean Gold/Silver save RAM: banks 1-3 hold the game (an in-game save always rewrites bank 1),
     // and a real save has check value 99 at bank 1 $A008 (ValidateSave in both ROMs)
-    const GB2_SAVE = { data: [0x2000, 0x8000], check: [0x2008, 99] };
+    const GB2_SAVE = { data: [0x2000, 0x8000], real: (s) => s[0x2008] === 99 };
+    // Korean Yellow (GB, REA_repo projects/yellow_gb): bank 0 is sprite scratch, banks 1-3 hold the game,
+    // and a real save has a player name at bank 1 $A598 (sPlayerName)
+    const GB1_SAVE = { data: [0x2000, 0x8000], real: (s) => s[0x2598] !== 0 && s[0x2598] !== 0xff };
     const GAMES = {
-      yellow:    { name: '옐로',       rom: 'yellow.gba',    slot: 'yellow',    frame: 'gba', c1: '#f7d348', c2: '#d9a514' },
+      yellow:    { name: '옐로',       rom: 'yellow.gbc',    slot: 'yellow_gb', frame: null,  c1: '#f7d348', c2: '#d9a514', save: GB1_SAVE },
       gold:      { name: '골드',       rom: 'gold.gbc',      slot: 'kr',        frame: null, c1: '#e7c55a', c2: '#b38a1c', save: GB2_SAVE },
       silver:    { name: '실버',       rom: 'silver.gbc',    slot: 'kr_silver', frame: null, c1: '#dfe3e8', c2: '#9ea6af', save: GB2_SAVE },
       ruby:      { name: '루비',       rom: 'ruby.gba',      slot: 'ruby',      frame: 'gba', c1: '#d7404c', c2: '#8e1422' },
@@ -664,9 +667,9 @@
       let t = 0;
       M.addCoreCallbacks({ saveDataUpdatedCallback: () => { clearTimeout(t); t = setTimeout(upload, 1000); } });
       // a save the server does not have yet (played on this device while offline) goes up now
-      // (Gold/Silver: only a real save, not blank or leftover save RAM)
+      // (GB games: only a real save, not blank or leftover save RAM)
       const local = M.getSave();
-      if (srv === null && local?.some((b) => b !== 0xff && b !== 0) && (!G.save || local[G.save.check[0]] === G.save.check[1])) upload(true);
+      if (srv === null && local?.some((b) => b !== 0xff && b !== 0) && (!G.save || G.save.real(local))) upload(true);
       $('#fadein').classList.add('off');
     })();
 
