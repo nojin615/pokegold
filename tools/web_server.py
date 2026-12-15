@@ -36,7 +36,8 @@ SLOTS = {
     "kr": ("save-kr.sav", "save-kr-"),
     "en_silver": ("save-silver.sav", "save-silver-"),
     "kr_silver": ("save-kr-silver.sav", "save-kr-silver-"),
-    "yellow": ("save-yellow.sav", "save-yellow-"),
+    "yellow": ("save-yellow.sav", "save-yellow-"),  # the old GBA port; kept, no longer played
+    "yellow_gb": ("save-yellow-gb.sav", "save-yellow-gb-"),  # Korean GB Yellow (2026-12-15)
     "ruby": ("save-ruby.sav", "save-ruby-"),
     "sapphire": ("save-sapphire.sav", "save-sapphire-"),
     "firered": ("save-firered.sav", "save-firered-"),
