@@ -571,27 +571,18 @@ WildScreen:                            ; c = page -> carry when more pages follo
 	ld a, MARK_TILE
 	ld [bc], a
 	push bc
-	ld a, [wWildUncaught]
-	and a
-	ld a, 50
-	jr nz, .caught_base
-	ld a, 100
-.caught_base
-	ld b, a
-	ld a, [wWildCaught]
+	ld b, 100                          ; a caught species weighs 1, an uncaught one 2 (user decision 2026-12-16)
 	jr .calculate
 .uncaught
 	push bc
-	ld a, [wWildCaught]
-	and a
-	ld a, 50
-	jr nz, .uncaught_base
-	ld a, 100
-.uncaught_base
-	ld b, a
-	ld a, [wWildUncaught]
+	ld b, 200
 .calculate
-	ld c, a                            ; denominator
+	ld a, [wWildUncaught]
+	add a
+	ld c, a
+	ld a, [wWildCaught]
+	add c
+	ld c, a                            ; denominator 2 x uncaught + caught
 	ld a, b                            ; numerator
 	ld b, 0                            ; quotient
 .divide

@@ -761,26 +761,22 @@ def alloc_wild_picker(r, caught):
     the ROM bank; the helper preserves BC, DE and HL and returns status in Z.
     """
     rnd = KR2["Random"]
+    # An uncaught species weighs twice a caught one (user decision 2026-12-16 — the old 50/50 split between the two
+    # groups made a caught species likelier than an uncaught one when few were caught). One Random byte picks
+    # j in [0, 2B): slot j mod B, upper half j >= B; a caught slot from the upper half is redrawn. Then the
+    # duplicate-slot redraw below keeps species (not slots) even. No second Random for the 1/2 (consecutive
+    # Random calls are correlated — rDIV).
     return alloc_tail(r, "wild priority: picker", 0x44, lambda org: asm([
-        0xD5, 0xC5, 0x62, 0x6B, 0x16, 0x00,  # save buffer/count; hl=buffer, d=group mask
-        "scan:", 0x4E, 0xCD, *lo_hi(caught), 0x7A,
-        ("jr", 0x28, "uncaught"), 0xF6, 0x02, ("jr", 0x18, "seen"),
-        "uncaught:", 0xF6, 0x01,
-        "seen:", 0x57, 0x23, 0x05, ("jr", 0x20, "scan"),
-        0xC1, 0xE1, 0x7A, 0xFE, 0x03, ("jr", 0x28, "both"),
-        0x1E, 0x02, ("jr", 0x18, "pick"),  # e=2: do not filter
-        "both:", 0xCD, *lo_hi(rnd), 0xE6, 0x01, 0x5F,  # e=0 uncaught, 1 caught
-        # High byte of Random * B, without a rejection redraw. Preserve the
-        # buffer pointer and the selected caught group while multiplying.
+        0x62, 0x6B,                            # hl = buffer
         "pick:", 0xCD, *lo_hi(rnd), 0xE5, 0xD5, 0x5F, 0x16, 0x00,
-        0x21, 0x00, 0x00, 0x48,
+        0x21, 0x00, 0x00, 0x78, 0x87, 0x4F,    # hl = 0 / c = 2B
         "multiply:", 0x19, 0x0D, ("jr", 0x20, "multiply"),
-        0x7C, 0xD1, 0xE1,
-        0x4F, 0xE5, 0xC5, 0x06, 0x00, 0x09, 0x4E, 0x51,
+        0x7C, 0xD1, 0xE1,                      # a = j
+        0x1E, 0x00, 0xB8, ("jr", 0x38, "low"), 0x90, 0x1C,   # e = upper half, a = j mod B
+        "low:", 0x4F, 0xE5, 0xC5, 0x06, 0x00, 0x09, 0x4E, 0x51,
         0xCD, *lo_hi(caught), 0xC1, 0xE1,  # d=species, c=slot; status in a
-        0xA7, ("jr", 0x28, "picked_uncaught"),
-        0x7B, 0xA7, ("jr", 0x28, "pick"), ("jr", 0x18, "count"),
-        "picked_uncaught:", 0x7B, 0xFE, 0x01, ("jr", 0x28, "pick"),
+        0xA7, ("jr", 0x28, "count"),
+        0x7B, 0xA7, ("jr", 0x20, "pick"),     # caught and upper half: redraw
         "count:", 0xE5, 0xC5, 0x0E, 0x00,
         "count_loop:", 0x2A, 0xBA, ("jr", 0x20, "next"), 0x0C,
         "next:", 0x05, ("jr", 0x20, "count_loop"),

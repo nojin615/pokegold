@@ -20,8 +20,12 @@ import kr_patch as P
 from wild_priority_reference import probabilities
 
 # The game's Random adds rDIV, so calls close together are related and one species of a group leans by up to about 21
-# percent of its share (n 4000; the served v2.3.21 leans the same way: 54/46 for two species). The 50/50 split of the
-# groups is held to 4 sigma, a single species to 4 sigma or this lean, whichever is wider.
+# percent of its share (n 4000; the served v2.3.21 leans the same way: 54/46 for two species). The caught group's share
+# (caught / (2 x uncaught + caught), user decision 2026-12-16) and a single species are held to 4 sigma or this lean,
+# whichever is wider — the group is no longer one separate Random: Route 42 good rod day (Goldeen 3 slots caught,
+# Magikarp 1) gave Goldeen 1190-1235 of 4000 over four seeds against 1340 for an even Random (exact count over all
+# 256 values), the duplicate-slot redraw's second Random following the first. State "two" (two species caught, the rest not — user report 12-16 Yellow Route 1) also
+# needs every uncaught species drawn more often than every caught one.
 RNG_LEAN = 0.25
 WILD = 0x2AC1A
 SITES = {"grass": (0x02A7B5, 0x02A7CB),
@@ -116,7 +120,7 @@ def bitmap(species):
 def run(args, rom, case, tod, state):
     label, kind, data, slots, prob, time = case
     distinct = sorted(set(slots))
-    caught = set() if state == "none" else set(distinct if state == "all" else distinct[:1])
+    caught = set() if state == "none" else set(distinct if state == "all" else distinct[:2] if state == "two" else distinct[:1])
     expected = probabilities(slots, caught)
     out = ROOT / ".build" / "wild_priority" / args.name / (label + "_" + state)
     out.mkdir(parents=True, exist_ok=True)
@@ -140,10 +144,13 @@ def run(args, rom, case, tod, state):
     errors = []
     if len(values) != args.n or counts[-1]:
         raise RuntimeError(f"{label} {state}: samples {len(values)}/{args.n}; invalid slots {counts[-1]}")
-    if caught and set(distinct) - caught:                # the decision itself: the two groups share 50 / 50
-        half = sum(counts[sp] for sp in caught)
-        if abs(half - args.n / 2) > 4 * math.sqrt(args.n / 4):
-            errors.append(f"caught group: observed {half} of {args.n}, expected half")
+    if caught and set(distinct) - caught:                # the decision itself: caught share C / (2U + C)
+        share = sum(expected[sp] for sp in caught)
+        got = sum(counts[sp] for sp in caught)
+        if abs(got - args.n * float(share)) > max(4 * math.sqrt(args.n * float(share) * (1 - float(share))), RNG_LEAN * args.n * float(share)):
+            errors.append(f"caught group: observed {got} of {args.n}, expected {args.n * float(share):.0f}")
+        if state == "two" and min(counts[sp] for sp in distinct if sp not in caught) <= max(counts[sp] for sp in caught):
+            errors.append("an uncaught species was not drawn more often than every caught one")
     for sp, rate in sorted(expected.items()):
         target = args.n * float(rate)
         sigma = math.sqrt(args.n * float(rate) * (1 - float(rate)))
@@ -166,12 +173,12 @@ def main():
     cases, tod = candidates(rom)
     results = []
     for case in cases:
-        for state in ("none", "mixed", "all"):
+        for state in ("none", "mixed", "two", "all") if len(set(case[3])) >= 4 else ("none", "mixed", "all"):
             ok, message = run(args, rom, case, tod, state)
             print(("PASS " if ok else "FAIL ") + message, flush=True)
             results.append((state, ok))
     if args.expect == "old":
-        return 0 if any(state == "mixed" and not ok for state, ok in results) else 1
+        return 0 if any(state in ("mixed", "two") and not ok for state, ok in results) else 1
     return 0 if all(ok for _, ok in results) else 1
 
 

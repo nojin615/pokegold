@@ -11,12 +11,9 @@ def probabilities(slots, caught):
     species = set(slots)
     if not species:
         return {}
-    caught_species = species & set(caught)
-    uncaught_species = species - caught_species
-    if not caught_species or not uncaught_species:
-        return {sp: Fraction(1, len(species)) for sp in species}
-    return {sp: Fraction(1, 2 * len(caught_species if sp in caught_species else uncaught_species))
-            for sp in species}
+    # an uncaught species weighs 2, a caught one 1 (user decision 2026-12-16); one group alone -> all even
+    uncaught = len(species - set(caught))
+    return {sp: Fraction(1 if sp in caught else 2, len(species) + uncaught) for sp in species}
 
 
 if __name__ == "__main__":
@@ -33,8 +30,14 @@ if __name__ == "__main__":
 
         def test_mixed_and_duplicate_slots(self):
             self.assertEqual(probabilities([1, 1, 2, 3, 4], {1}),
-                             {1: Fraction(1, 2), 2: Fraction(1, 6),
-                              3: Fraction(1, 6), 4: Fraction(1, 6)})
+                             {1: Fraction(1, 7), 2: Fraction(2, 7),
+                              3: Fraction(2, 7), 4: Fraction(2, 7)})
+
+        def test_few_caught(self):
+            # two caught, three uncaught (user report 12-16, Yellow Route 1): uncaught 1/4 each > caught 1/8 each
+            self.assertEqual(probabilities([1, 2, 3, 4, 5], {1, 2}),
+                             {1: Fraction(1, 8), 2: Fraction(1, 8), 3: Fraction(1, 4),
+                              4: Fraction(1, 4), 5: Fraction(1, 4)})
 
         def test_sum_and_group_shares(self):
             for mask in range(1 << 7):
@@ -42,6 +45,6 @@ if __name__ == "__main__":
                 rates = probabilities(range(7), caught)
                 self.assertEqual(sum(rates.values()), 1)
                 if 0 < len(caught) < 7:
-                    self.assertEqual(sum(rates[n] for n in caught), Fraction(1, 2))
+                    self.assertEqual(sum(rates[n] for n in caught), Fraction(len(caught), 14 - len(caught)))
 
     unittest.main()
