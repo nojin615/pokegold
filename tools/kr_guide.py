@@ -11,7 +11,11 @@
 - 전설과 환상: the legends met in map scripts (mod statics, 칠색조, 루기아) with their place and '끝' once their
   object's event flag is set (caught or defeated), and the three roaming beasts' current place (their map ->
   the place name of this ROM's landmark table), '불탄 탑 사건 뒤' before EVENT_RELEASED_THE_BEASTS.
-- 다음 목표: GOALS below in story order — the first one whose event flag / badge bit is not set is shown.
+- 다음 목표: GOALS below in story order — the first one whose event flag / badge bit is not set is shown. The items and HMs the step
+  needs are listed under it as 'HM03 파도타기-인주시티' (user 2026-12-21; which HM a step needs: cut trees, boulders, whirlpools and
+  waterfalls in the maps' collision data and SPRITE_BOULDER objects).
+- 필수 도구: 마을 소개 first lines (kr_guide_data KEY_ITEMS) and a '받는 곳' line under 파도타기 and each rod in 이 맵 출현. 도감 안내 has
+  one line per species, so it has no room for that line.
 - 도감 안내: species not caught yet with where to get them (tools/kr_guide_data.py docstring).
 - 시간·요일 (user 12-01 — mod feature 'change the in-game time and weekday', in the guide menu): shows the in-game weekday and
   time; 아침(7시)·낮(12시)·밤(22시) or the next weekday set through the game's own clock setting (InitTime) — the device clock
@@ -58,30 +62,30 @@ GOALS = [
     (("event", "EVENT_CLEARED_SLOWPOKE_WELL"), "고동마을 야돈 우물의\n로켓단을 쫓아내자"),
     (("johto", "HIVEBADGE"), "고동마을 체육관\n관장 호일을 이기자"),
     (("event", "EVENT_GOT_HM01_CUT"), "너도밤나무 숲에서\n파오리를 찾아 주고\n풀베기를 받자"),
-    (("johto", "PLAINBADGE"), "금빛시티 체육관\n관장 꼭두를 이기자"),
+    (("johto", "PLAINBADGE"), "금빛시티 체육관\n관장 꼭두를 이기자\nHM01 풀베기-너도밤나무 숲"),
     (("event", "EVENT_FOUGHT_SUDOWOODO"), "금빛시티 꽃집에서\n꼬부기 물뿌리개를\n받아 36번 도로의\n나무에 뿌리자"),
     (("event", "EVENT_RELEASED_THE_BEASTS"), "인주시티 불탄 탑\n지하에 가 보자"),
     (("johto", "FOGBADGE"), "인주시티 체육관\n관장 유빈을 이기자"),
     (("event", "EVENT_GOT_HM03_SURF"), "인주시티 전통 무용수\n다섯을 모두 이기고\n파도타기를 받자"),
-    (("johto", "STORMBADGE"), "41번 도로 바다를\n건너 진청시티\n체육관 관장 사도를\n이기자"),
+    (("johto", "STORMBADGE"), "41번 도로 바다를\n건너 진청시티\n체육관 관장 사도를\n이기자\nHM03 파도타기-인주시티\nHM04 괴력-담청시티"),
     (("event", "EVENT_JASMINE_RETURNED_TO_GYM"), "진청시티 약국에서\n비전 신약을 받아\n담청등대 꼭대기의\n규리에게 주자"),
     (("johto", "MINERALBADGE"), "담청시티 체육관\n관장 규리를 이기자"),
-    (("event", "EVENT_CLEARED_ROCKET_HIDEOUT"), "분노의 호수에서\n목호를 만나고\n황토마을 로켓단\n아지트를 무찌르자"),
+    (("event", "EVENT_CLEARED_ROCKET_HIDEOUT"), "분노의 호수에서\n목호를 만나고\n황토마을 로켓단\n아지트를 무찌르자\nHM03 파도타기-인주시티"),
     (("johto", "GLACIERBADGE"), "황토마을 체육관\n관장 류옹을 이기자"),
-    (("event", "EVENT_CLEARED_RADIO_TOWER"), "금빛시티 라디오타워의\n로켓단을 쫓아내자"),
-    (("johto", "RISINGBADGE"), "검은먹시티 체육관\n관장 이향을 이기고\n용의 굴 시험을\n마치자"),
-    (("event", "EVENT_BEAT_ELITE_FOUR"), "연두마을 동쪽\n27번 도로로 가서\n석영고원 사천왕과\n챔피언을 이기자"),
+    (("event", "EVENT_CLEARED_RADIO_TOWER"), "금빛시티 라디오타워의\n로켓단을 쫓아내자\n지하의 열쇠-타워 5층\n카드키-금빛 지하창고"),
+    (("johto", "RISINGBADGE"), "검은먹시티 체육관\n관장 이향을 이기고\n용의 굴 시험을\n마치자\nHM04 괴력-담청시티\nHM06 바다 회오리-황토마을"),
+    (("event", "EVENT_BEAT_ELITE_FOUR"), "연두마을 동쪽\n27번 도로로 가서\n석영고원 사천왕과\n챔피언을 이기자\nHM03 파도타기-인주시티\nHM07 폭포오르기-얼음샛길"),
     (("event", "EVENT_GOT_SS_TICKET_FROM_ELM"), "연두마을 공박사에게\n승선 티켓을 받자\n(웅취는 전화로\n가방에 들어온다)"),
-    (("kanto", "THUNDERBADGE"), "담청시티 항구에서\n쾌속선을 타고\n갈색시티 체육관\n관장 마티스를 이기자"),
-    (("event", "EVENT_RETURNED_MACHINE_PART"), "발전소에 가 보고\n잃어버린 기계부품을\n찾아 주자\n(블루시티 체육관)"),
+    (("kanto", "THUNDERBADGE"), "담청시티 항구에서\n쾌속선을 타고\n갈색시티 체육관\n관장 마티스를 이기자\n승선 티켓-공박사 연구소\nHM01 풀베기-너도밤나무 숲"),
+    (("event", "EVENT_RETURNED_MACHINE_PART"), "발전소에 가 보고\n잃어버린 기계부품을\n찾아 주자\n기계부품-블루시티 체육관\nHM03 파도타기-인주시티"),
     (("kanto", "MARSHBADGE"), "노랑시티 체육관\n관장 초련을 이기자"),
-    (("kanto", "RAINBOWBADGE"), "무지개시티 체육관\n관장 민화를 이기자"),
+    (("kanto", "RAINBOWBADGE"), "무지개시티 체육관\n관장 민화를 이기자\nHM01 풀베기-너도밤나무 숲"),
     (("kanto", "SOULBADGE"), "연분홍시티 체육관\n관장 도희를 이기자"),
     (("kanto", "CASCADEBADGE"), "블루시티 체육관\n관장 이슬을 이기자"),
     (("kanto", "BOULDERBADGE"), "회색시티 체육관\n관장 웅을 이기자"),
-    (("kanto", "VOLCANOBADGE"), "쌍둥이섬 체육관\n관장 강연을 이기자"),
+    (("kanto", "VOLCANOBADGE"), "쌍둥이섬 체육관\n관장 강연을 이기자\nHM03 파도타기-인주시티"),
     (("kanto", "EARTHBADGE"), "상록시티 체육관\n관장 그린을 이기자"),
-    (("event", "EVENT_RED_IN_MT_SILVER"), "28번 도로 끝\n은빛 산 꼭대기의\n레드를 이기자"),
+    (("event", "EVENT_RED_IN_MT_SILVER"), "28번 도로 끝\n은빛 산 꼭대기의\n레드를 이기자\nHM05 플래시-모다피의 탑"),
 ]
 GOAL_DONE = "모든 목표를 마쳤다!\n전설과 환상, 도감\n안내를 보자"
 # wRoamMon1 comes from wRoamMon1MapGroup (struct: species, level, group, number, HP, DVs) — the species address
@@ -280,6 +284,8 @@ class Facts:
         names |= {f for *_, f in self.legends}
         self.towns = D.town_npcs(self.repo)
         names |= {r["a"] for r in self.towns if r["kind"] == "item"}
+        self.keys = D.key_items(self.repo, "SILVER" if b"SLV" in self.en[0x134:0x144] else "GOLD")
+        names |= {item for item, *_ in self.keys if item}
         self.C = D.consts(self.repo, names)
         self.place = D.landmark_names(self.en, self.sym, d, self.C["NUM_LANDMARKS"])
         self.landmark_of = {(g, n): self.C[lm] for g, n, lm, _ in self.maps.values()}
@@ -506,7 +512,41 @@ def wild_sections(f, g, n, env, fish, ftimes, trim=True):
         for rs, (d, nt) in groups:
             label = rs[0] + "낚싯대" if len(rs) == 1 else "·".join(rs)
             out += by_time(label, ("아침·낮", "밤"), [d, nt]) if d or nt else []
-    return [(label, rows) for label, rows in out if rows]
+        if trim:                                 # a rod whose species are all under an earlier one keeps its label (where to get it)
+            for rod in ("낡은", "좋은", "대단한")[:len(rods)]:
+                if not any(rows and rod in rod_names(label) for label, rows in out):
+                    out.append((f"{rod}낚싯대", []))
+            order = ["낡은", "좋은", "대단한"]
+            out.sort(key=lambda s: order.index(rod_names(s[0])[0]) if rod_names(s[0]) else -1)   # stable: rods in this order
+    return [(label, rows) for label, rows in out if rows or (trim and rod_names(label))]
+
+
+# where the thing that a method needs is given: method -> (item, text). The text is checked against KEY_ITEMS' map (check_method_places)
+METHOD_PLACE = {"파도타기": ("HM_SURF", "인주시티 전통 무용장"), "낡은": ("OLD_ROD", "32번 도로 포켓몬센터"),
+                "좋은": ("GOOD_ROD", "담청시티 서쪽 집"), "대단한": ("SUPER_ROD", "12번 도로 집")}
+
+
+def rod_names(label):
+    """['낡은', '좋은'] of '낡은·좋은 아침·낮', ['낡은'] of '낡은낚싯대 밤', [] of any other label"""
+    first = label.split(" ")[0].replace("낚싯대", "")
+    return [r for r in first.split("·") if r in ("낡은", "좋은", "대단한")]
+
+
+def check_method_places(f, enc):
+    for item, text in METHOD_PLACE.values():
+        m, where = D.KEY_ITEMS[item]
+        g, n, _, _ = f.maps[m]
+        squeeze = lambda raw: raw.replace(b"\x7f", b"")
+        assert squeeze(enc(text)).startswith(squeeze(f.place[f.landmark_of[(g, n)]])), text
+        assert where.endswith(text.split(" ")[-1]), text
+
+
+def method_lines(label, enc):
+    """the '받는 곳' lines under a method label; a joined rod label names each rod"""
+    methods = ["파도타기"] if label.startswith("파도타기") else rod_names(label)
+    if len(methods) == 1:
+        return [(methods[0], b"\x7f" + enc("받는 곳 " + METHOD_PLACE[methods[0]][1]))]
+    return [(m, b"\x7f" + enc(f"{m} {METHOD_PLACE[m][1]}")) for m in methods]
 
 
 def wild_pages(sections, place, names, enc, single):
@@ -519,10 +559,16 @@ def wild_pages(sections, place, names, enc, single):
     def pad(raw, w):
         return raw + b"\x7f" * (w - width(raw))
     lines = []                                   # (kind, raw, species, full candidates)
+    told = set()                                 # 받는 곳 once per method (낡은낚싯대 아침·낮 / 밤)
     for label, rows in sections:
         head = enc(label)
         assert width(head) + 2 <= WILD_COLS, label
-        lines.append(("head", pad(head, WILD_COLS - 2) + enc(PCT_HEAD), None, ()))
+        lines.append(("head", pad(head, WILD_COLS - 2) + (enc(PCT_HEAD) if rows else b"\x7f\x7f"), None, ()))
+        for method, raw in method_lines(label, enc):
+            if method not in told:
+                told.add(method)
+                assert width(raw) <= WILD_COLS, method
+                lines.append(("note", raw, None, ()))
         for sp, lo, hi, pct, candidates in rows:
             lv = asc("Lv" + (f"{lo}" if lo == hi else f"{lo}-{hi}"))
             p = asc(str(pct))
@@ -532,7 +578,7 @@ def wild_pages(sections, place, names, enc, single):
     screens, i = [], 0
     while i < len(lines):
         cur = []
-        if lines[i][0] == "sp":
+        if lines[i][0] != "head":
             k = i
             while lines[k][0] != "head":
                 k -= 1
@@ -591,7 +637,16 @@ def town_pages(f, names, enc, single):
     sp = lambda s: names[sid[s]][0]
     asc = lambda t: bytes(single[c] for c in t)
     by_lm = {}
+    for item, name, m, where in f.keys:          # 필수 도구 first
+        what = enc("필수 ") + (enc(name) if name else items[f.C[item]])
+        if item in D.KEY_MOVES:
+            what += b"\x7f" + enc(D.KEY_MOVES[item])
+        assert width(what) <= WILD_COLS and width(enc("  " + where)) <= WILD_COLS, (item, name)
+        by_lm.setdefault(f.landmark_of[f.maps[m][:2]], []).append((what, enc("  " + where)))
+    key_names = {item for item, *_ in f.keys}
     for r in f.towns:
+        if r["kind"] == "item" and r["a"] in key_names:
+            continue
         if r["map"] not in f.maps:
             continue
         g, n, _, _ = f.maps[r["map"]]
@@ -631,6 +686,7 @@ def build_wild(f, names, enc, banks):
     given empty banks); maps with identical pages (cave floors with the same table) share one block"""
     import kr_charset
     single = kr_charset.single_bytes(HERE.parent)
+    check_method_places(f, enc)
     env = map_environments(f.repo)
     name_of = {(g, n): m for m, (g, n, _, _) in f.maps.items()}
     fish, ftimes = fish_rods(f.repo)

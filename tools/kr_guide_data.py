@@ -341,6 +341,59 @@ TOWN_SPECIAL = {"NameRater": "namerater", "DayCareMan": "daycare", "MoveDeletion
                 "OlderHaircutBrother": "haircut", "YoungerHaircutBrother": "haircut"}
 
 
+# 필수 도구(사용자 지시 2026-12-21 "그런 필수장비들 위치는 꼭 나와있어야해", 모양은 REA_repo reports/key_items.md): 마을 소개 맨 앞에
+# '필수 <도구>' / 자리. 도구 -> (주는 맵, 자리). 맵은 key_items()가 maps/*.asm에서 다시 찾아 대조한다. 자리 방향은 town_npcs의 계산값과 같다
+# (건물은 무슨 건물인지 적음 — 무용장·카페 같은 이름은 맵 이름이 근거). 날개 둘은 판마다 주는 사람이 바뀐다(checkver)
+KEY_ITEMS = {
+    "OLD_ROD": ("Route32Pokecenter1F", "포켓몬센터"),
+    "GOOD_ROD": ("OlivineGoodRodHouse", "서쪽 집"),
+    "SUPER_ROD": ("Route12SuperRodHouse", "집"),
+    "BICYCLE": ("GoldenrodBikeShop", "남동쪽 자전거 가게"),
+    "COIN_CASE": ("GoldenrodUnderground", "지하통로 남서쪽"),           # object 7,25 (30x36)
+    "SQUIRTBOTTLE": ("GoldenrodFlowerShop", "북동쪽 꽃집"),
+    "HM_CUT": ("IlexForest", "파오리를 찾아 준 뒤"),
+    "HM_FLY": ("CianwoodCity", "체육관 앞 아주머니"),
+    "HM_SURF": ("DanceTheater", "가운데 전통 무용장"),
+    "HM_STRENGTH": ("OlivineCafe", "서쪽 카페"),
+    "HM_FLASH": ("SproutTower3F", "3층 장로"),
+    "HM_WHIRLPOOL": ("TeamRocketBaseB2F", "로켓단 아지트 지하 2층"),
+    "HM_WATERFALL": ("IcePath1F", "1층 바닥"),
+    "TM_HEADBUTT": ("IlexForest", "북쪽 사람"),                        # object 15,14 (30x54)
+    "TM_ROCK_SMASH": ("Route36", "동쪽 사람"),
+    "SECRETPOTION": ("CianwoodPharmacy", "남쪽 약국"),
+    "BASEMENT_KEY": ("RadioTower5F", "5층 가짜 국장"),
+    "CARD_KEY": ("GoldenrodUndergroundWarehouse", "지하창고 국장"),
+    "S_S_TICKET": ("ElmsLab", "공박사 연구소"),
+    "MACHINE_PART": ("CeruleanGym", "체육관 (숨은 도구)"),
+    "LOST_ITEM": ("PokemonFanClub", "서쪽 애호가 클럽"),
+    "PASS": ("CopycatsHouse2F", "북서쪽 집 2층"),
+}
+KEY_WINGS = {"GOLD": {"RAINBOW_WING": "RadioTower5F", "SILVER_WING": "PewterCity"},
+             "SILVER": {"RAINBOW_WING": "PewterCity", "SILVER_WING": "RadioTower5F"}}
+KEY_WING_WHERE = {"RadioTower5F": "5층 국장", "PewterCity": "동쪽 할아버지"}
+# 도구가 아니라 포켓기어에 꽂히는 카드(setflag) — 카드 -> (맵, 이름, 자리). 확장카드가 있어야 잠만보를 깨운다
+KEY_CARDS = {"ENGINE_RADIO_CARD": ("RadioTower1F", "라디오카드", "1층 퀴즈"),
+             "ENGINE_EXPN_CARD": ("LavRadioTower1F", "확장카드", "1층 (발전소 뒤)")}
+KEY_MOVES = {"HM_CUT": "풀베기", "HM_FLY": "공중날기", "HM_SURF": "파도타기", "HM_STRENGTH": "괴력", "HM_FLASH": "플래시",
+             "HM_WHIRLPOOL": "바다 회오리", "HM_WATERFALL": "폭포오르기", "TM_HEADBUTT": "박치기", "TM_ROCK_SMASH": "바위깨기"}
+
+
+def key_items(repo, version):
+    """[(도구 상수 또는 None, 이름 또는 None, 맵, 자리)] — 맵마다 그 도구를 주는 명령이 있는지, 다른 맵에는 없는지 대조"""
+    texts = {f.stem: f.read_text(encoding="utf-8") for f in sorted((repo / "maps").glob("*.asm"))}
+    table = {**KEY_ITEMS, **{it: (m, KEY_WING_WHERE[m]) for it, m in KEY_WINGS[version].items()}}
+    out = []
+    for it, (m, where) in table.items():
+        found = {n for n, t in texts.items() if re.search(rf"^\s*(?:(?:verbose)?giveitem|itemball|hiddenitem) {it}\b", t, re.M)}
+        assert found == ({"PewterCity", "RadioTower5F"} if it in KEY_WINGS[version] else {m}), (it, found)
+        out.append((it, None, m, where))
+    for flag, (m, name, where) in KEY_CARDS.items():
+        found = {n for n, t in texts.items() if re.search(rf"^\s*setflag {flag}\b", t, re.M)}
+        assert found == {m}, (flag, found)
+        out.append((None, name, m, where))
+    return out
+
+
 def town_npcs(repo):
     """[{map, kind, a, b, where}] — a, b: SPECIES·ITEM 이름(교환은 a = 주는 종·b = 받는 종), 관장 등은 a = 트레이너 클래스"""
     norm = lambda s: s.replace("_", "").lower()

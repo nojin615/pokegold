@@ -78,6 +78,27 @@ def sheet(out, pngs):
     s.save(out)
 
 
+def run_case(case, base, name, rom):
+    """one run -> (ok, text); key_items.py uses it too"""
+    menu, pages, writes = CASES[case]
+    out = base / case
+    out.mkdir(parents=True, exist_ok=True)
+    for f in out.glob("*"):
+        f.unlink()
+    rel = f"/repos/pokegold/.build/guide_pages/{name}/{case}/"
+    cmd = ["docker", "run", "--rm", "-v", f"{REPOS.as_posix()}:/repos", "-e", f"OUT={rel}", "-e", f"MENU={menu}", "-e", f"PAGES={pages}",
+           "-e", "WRITES=" + ",".join(f"{x:04x}:{v:02x}" for x, v in writes), "mgba-headless", rom,
+           "/repos/pokegold/tools/kr_test/guide_pages.lua", "600"]
+    subprocess.run(cmd, capture_output=True, text=True)
+    txts = sorted(out.glob("p*.txt"))
+    if len(txts) != pages:
+        return False, f"{len(txts)}/{pages} pages (stopped — crash or hang)"
+    sheet(base / f"{case}_sheet.png", sorted(out.glob("p*.png")))
+    first = frame_of(txts[0])
+    bad = [t.stem for t in txts if frame_of(t) != first]
+    return not bad, f"{pages} pages" + (f", frame broken on {', '.join(bad)}" if bad else "")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rom", required=True)
@@ -89,23 +110,7 @@ def main():
     rom = "/repos/" + Path(a.rom).resolve().relative_to(REPOS).as_posix()
 
     def run(case):
-        menu, pages, writes = CASES[case]
-        out = base / case
-        out.mkdir(parents=True, exist_ok=True)
-        for f in out.glob("*"):
-            f.unlink()
-        rel = f"/repos/pokegold/.build/guide_pages/{a.name}/{case}/"
-        cmd = ["docker", "run", "--rm", "-v", f"{REPOS.as_posix()}:/repos", "-e", f"OUT={rel}", "-e", f"MENU={menu}", "-e", f"PAGES={pages}",
-               "-e", "WRITES=" + ",".join(f"{x:04x}:{v:02x}" for x, v in writes), "mgba-headless", rom,
-               "/repos/pokegold/tools/kr_test/guide_pages.lua", "600"]
-        subprocess.run(cmd, capture_output=True, text=True)
-        txts = sorted(out.glob("p*.txt"))
-        if len(txts) != pages:
-            return case, False, f"{len(txts)}/{pages} pages (stopped — crash or hang)"
-        sheet(base / f"{case}_sheet.png", sorted(out.glob("p*.png")))
-        first = frame_of(txts[0])
-        bad = [t.stem for t in txts if frame_of(t) != first]
-        return case, not bad, f"{pages} pages" + (f", frame broken on {', '.join(bad)}" if bad else "")
+        return case, *run_case(case, base, a.name, rom)
 
     cases = a.only.split(",") if a.only else list(CASES)
     with ThreadPoolExecutor(a.jobs) as ex:
