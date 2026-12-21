@@ -37,11 +37,11 @@ if [ "${UI_CHECK:-1}" != 0 ] && [ "${1:-}" != --setup ]; then
   echo "ui_check ok"
 fi
 
-B=../pokefirered/.build/wild2x/build
+B=../pokefirered/.build/guide_width/build
 # "local file|path under /srv/pokegold/web"
 PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|favicon.svg"
        "web/mgba/mgba.js|mgba/mgba.js" "web/mgba/mgba.wasm|mgba/mgba.wasm" "web/mgba/LICENSE.txt|mgba/LICENSE.txt"
-       "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.4.gbc|roms/yellow.gbc"
+       "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.5.gbc|roms/yellow.gbc"
        ".build/kr/pokegold_kr.gbc|roms/gold.gbc" ".build/kr/pokesilver_kr.gbc|roms/silver.gbc"
        "$B/ruby/ruby_kr_mod_2.2.3.gba|roms/ruby.gba" "$B/sapphire/sapphire_kr_mod_2.2.4.gba|roms/sapphire.gba"
        "$B/fr/firered_kr_mod_2.2.0.gba|roms/firered.gba" "$B/lg/leafgreen_kr_mod_2.2.0.gba|roms/leafgreen.gba"
