@@ -34,9 +34,9 @@ SITES = {"grass": (0x02A7B5, 0x02A7CB),
 
 
 def candidates(rom):
-    grass, water = kr_guide.wild_tables(rom, WILD)
-    grass = {(g, n): (morning, day, night) for g, n, morning, day, night in grass}
-    water = {(g, n): rows for g, n, rows in water}
+    grass, water = kr_guide.wild_tables_lv(rom, WILD)
+    grass = {(g, n): [[sp for _, sp in slots] for slots in times] for g, n, *times in grass}
+    water = {(g, n): [sp for _, sp in rows] for g, n, rows in water}
     cases = []
     for label, slots in (("route29_day", grass[24, 3][1]),
                          ("route29_night", grass[24, 3][2]),

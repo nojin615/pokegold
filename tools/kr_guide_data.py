@@ -8,12 +8,7 @@
   The address with the most votes wins (checked against the ones already known: wMapGroup, wTimeOfDay, wPartyCount).
 - Map -> landmark (place name) and fishing group: data/maps/maps.asm; landmark names: the Korean ROM's own
   Landmarks table (found from the English table's x/y bytes).
-- 도감 안내 sources, per species: wild grass/water (the Korean tables), fishing (data/wild/fish.asm by the map's
-  fishing group, maps that have a water table), headbutt trees (the Korean ROM's TreeMonMaps / TreeMons, maps with a
-  headbutt tree block — tree_species), gifts and static
-  encounters in map scripts (givepoke/giveegg/loadwildmon), in-game trades (trade NPC_TRADE_*), roaming,
-  rock smash, evolution (English ROM EvosAttacks) and breeding. The earliest place (lowest landmark id, the
-  order of the game's region map) is shown.
+- 도감 안내 uses these facts: tools/kr_guide_dex.py.
 """
 import re
 import subprocess
@@ -165,40 +160,20 @@ def legends(repo, wanted):
     return sorted(out, key=lambda x: wanted.index(x[0]))
 
 
-def fish_species(repo):
-    """{fishgroup index (1-based): set of SPECIES}"""
-    text = (repo / "data/wild/fish.asm").read_text(encoding="utf-8")
-    table = re.findall(r"^\s*fishgroup [^,]+, (\.\w+),\s*(\.\w+),\s*(\.\w+)", text, re.M)
-    blocks, cur = {}, None
-    time_groups = []
-    in_time = False
-    for line in text.splitlines():
-        m = re.match(r"(\.\w+):", line)
-        if m:
-            cur = blocks.setdefault(m.group(1), set())
-            continue
-        if line.startswith("TimeFishGroups:"):
-            in_time, cur = True, None
-            continue
-        if in_time:
-            m = re.match(r"\s*db (\w+),\s*\d+,\s*(\w+),\s*\d+", line)
-            if m:
-                time_groups.append({m.group(1), m.group(2)})
-            continue
-        m = re.match(r"\s*db [^,]+,\s*(\w+),\s*\d+", line)
-        if m and cur is not None:
-            cur.add(m.group(1))
-        m = re.match(r"\s*db [^,]+,\s*time_group (\d+)", line)
-        if m and cur is not None:
-            cur.add(("time", int(m.group(1))))
-    out = {}
-    for k, labels in enumerate(table, 1):
-        s = set()
-        for lb in labels:
-            for x in blocks.get(lb, ()):
-                s |= time_groups[x[1]] if isinstance(x, tuple) else {x}
-        out[k] = s
-    return out
+def legend_levels(repo, entries, version):
+    """Read battle levels from the source scripts, including checkver's Silver branch."""
+    assert version in ("GOLD", "SILVER"), version
+    result = {}
+    for species, map_name, _ in entries:
+        text = (repo / "maps" / f"{map_name}.asm").read_text(encoding="utf-8")
+        matches = list(re.finditer(rf"^\s*loadwildmon\s+{species},\s*(\d+)\s*(?:;.*)?$", text, re.M))
+        assert len(matches) in (1, 2), (species, map_name, len(matches))
+        if len(matches) == 2:
+            branch = re.search(r"\bcheckver\s*\n\s*iftrue\s+\.Silver\b", text[:matches[0].start()])
+            silver = re.search(r"^\.Silver:\s*$", text[matches[0].end():matches[1].start()], re.M)
+            assert branch and silver, (species, map_name)
+        result[species] = int(matches[1 if len(matches) == 2 and version == "SILVER" else 0].group(1))
+    return result
 
 
 TREE_ENCOUNTER = ("AF EA ?? ?? EA ?? ?? 21 ( ?? ?? ) CD ?? ?? 30 ?? CD ( ?? ?? ) 30 ?? CD ( ?? ?? ) 30 ?? "   # TreeMonEncounter
@@ -273,57 +248,14 @@ def headbutt_maps(repo):
     return out
 
 
-def tree_species(repo, d, maps):
-    """([((group, number), [species id])], {Rock Smash species id}) — what the ROM `d` gives (kr_patch.patch_trees already
-    applied: every tree of a map gives the map's set's common table, one species as likely as another), for the maps that
-    have a headbutt tree (headbutt_maps). Read from the ROM, not the source: the Korean tables are the version's own.
-    A map with trees must be in TreeMonMaps with a set that has a table, else its trees would be empty"""
+def tree_maps(repo, d, maps):
+    """[(group, number)] of the maps with a headbutt tree (headbutt_maps). Each must be in the ROM's TreeMonMaps with a set that has a
+    table, else its trees would be empty (kr_patch.patch_trees: every tree of a map gives the set's common table)"""
     lay = tree_layout(d)
     by_id = {(g, n): st for _, g, n, st in tree_map_rows(d, lay["maps"])}
-    out = []
-    for name in headbutt_maps(repo):
-        g, n = maps[name][:2]
-        st = by_id.get((g, n))
-        assert st in lay["sets"] and 0 < st < len(lay["sets"]) - 2, f"{name}: headbutt trees but no tree set"
-        out.append(((g, n), list(dict.fromkeys(sp for _, sp, _ in tree_list(d, lay["sets"][st])[0]))))
-    rock = set()
-    for _, _, _, st in tree_map_rows(d, lay["rock_maps"]):
-        rock |= {sp for _, sp, _ in tree_list(d, lay["sets"][st])[0]}
-    return out, rock
-
-
-def contest_species(repo):
-    text = (repo / "data/wild/bug_contest_mons.asm").read_text(encoding="utf-8")
-    return re.findall(r"^\s*db\s+\d+,\s*(\w+),", text, re.M)
-
-
-def trades(repo):
-    """[(MapName, received SPECIES)]"""
-    text = (repo / "data/events/npc_trades.asm").read_text(encoding="utf-8")
-    got = [m.group(1) for m in re.finditer(r"^\s*npctrade \w+,\s*\w+,\s*(\w+),", text, re.M)]
-    order = re.findall(r"^\s*const (NPC_TRADE_\w+)", (repo / "constants/npc_trade_constants.asm").read_text(encoding="utf-8"), re.M)
-    out = []
-    for f in sorted((repo / "maps").glob("*.asm")):
-        for m in re.finditer(r"^\s+trade (NPC_TRADE_\w+)", f.read_text(encoding="utf-8"), re.M):
-            out.append((f.stem, got[order.index(m.group(1))]))
-    return out
-
-
-def evolutions(en, sym):
-    """{species id: [evolved species id]}"""
-    b, a = sym["EvosAttacksPointers"]
-    t = b * 0x4000 + a - 0x4000
-    out = {}
-    for s in range(1, 252):
-        p = en[t + 2 * (s - 1)] | en[t + 2 * (s - 1) + 1] << 8
-        o = b * 0x4000 + p - 0x4000
-        evos = []
-        while en[o]:
-            kind = en[o]
-            n = 4 if kind == 5 else 3      # EVOLVE_STAT: level, ATK_*, species
-            evos.append(en[o + n - 1])
-            o += n
-        out[s] = evos
+    out = [maps[name][:2] for name in headbutt_maps(repo)]
+    for m in out:
+        assert by_id.get(m) in lay["sets"] and 0 < by_id[m] < len(lay["sets"]) - 2, f"{m}: headbutt trees but no tree set"
     return out
 
 
@@ -342,7 +274,7 @@ TOWN_SPECIAL = {"NameRater": "namerater", "DayCareMan": "daycare", "MoveDeletion
 
 
 # 필수 도구(사용자 지시 2026-12-21 "그런 필수장비들 위치는 꼭 나와있어야해", 모양은 REA_repo reports/key_items.md): 마을 소개 맨 앞에
-# '필수 <도구>' / 자리. 도구 -> (주는 맵, 자리). 맵은 key_items()가 maps/*.asm에서 다시 찾아 대조한다. 자리 방향은 town_npcs의 계산값과 같다
+# '필수: <도구>' / 자리. 도구 -> (주는 맵, 자리). 맵은 key_items()가 maps/*.asm에서 다시 찾아 대조한다. 자리 방향은 town_npcs의 계산값과 같다
 # (건물은 무슨 건물인지 적음 — 무용장·카페 같은 이름은 맵 이름이 근거). 날개 둘은 판마다 주는 사람이 바뀐다(checkver)
 KEY_ITEMS = {
     "OLD_ROD": ("Route32Pokecenter1F", "포켓몬센터"),

@@ -5,18 +5,18 @@
   FadeToMenu/CloseSubmenu like the trainer card item) and the wild code (wMapGroup/wMapNumber, wTimeOfDay).
 - Texts are Korean, encoded with tools/kr_charset.py (the ROM's own text encoding); Pokémon names are
   copied from the ROM's name table, so they are exactly the game's names.
-- 이 맵 출현: lists made from the (already patched) wild tables of this ROM — grass per time of day, water;
-  each name has a blank tile before it where the screen puts '■' once that species is caught (like the Emerald
-  guide's mark — user 2026-11-17: a count like 3/5 does not say which ones).
-- 전설과 환상: the legends met in map scripts (mod statics, 칠색조, 루기아) with their place and '끝' once their
-  object's event flag is set (caught or defeated), and the three roaming beasts' current place (their map ->
-  the place name of this ROM's landmark table), '불탄 탑 사건 뒤' before EVENT_RELEASED_THE_BEASTS.
+- The five text pages are line lists (GuideList) drawn by one scrolling screen — same shape as the 3rd-generation guide and Yellow GB
+  (user 2026-12-21: 공략은 모든 판 같게가 기본). guide.asm describes the format; pack_guide_lists puts them into empty banks.
+- 이 맵 출현: heading per method, 받는 곳 under 파도타기 and each rod, then species with levels and the live chance (a species not
+  caught yet weighs 2, a caught one 1); caught species have a red mark. From the (already patched) wild tables of this ROM.
+- 전설·환상: the legends met in map scripts with level and place, '사라짐' when the encounter flag is set but the species was not
+  caught; the three roaming beasts with the place where they are now, '불탄 탑 사건 뒤' before EVENT_RELEASED_THE_BEASTS.
 - 다음 목표: GOALS below in story order — the first one whose event flag / badge bit is not set is shown. The items and HMs the step
   needs are listed under it as 'HM03 파도타기-인주시티' (user 2026-12-21; which HM a step needs: cut trees, boulders, whirlpools and
   waterfalls in the maps' collision data and SPRITE_BOULDER objects).
-- 필수 도구: 마을 소개 first lines (kr_guide_data KEY_ITEMS) and a '받는 곳' line under 파도타기 and each rod in 이 맵 출현. 도감 안내 has
-  one line per species, so it has no room for that line.
-- 도감 안내: species not caught yet with where to get them (tools/kr_guide_data.py docstring).
+- 도감 안내: the species not caught yet and, per species, every way to get it (tools/kr_guide_dex.py).
+- 마을 소개: 필수 도구 first (kr_guide_data KEY_ITEMS), then the people of the landmark.
+- '%' is not in this ROM's font: its glyph goes into an empty font code (PERCENT_CODE), so the text engine loads it like any letter.
 - 시간·요일 (user 12-01 — mod feature 'change the in-game time and weekday', in the guide menu): shows the in-game weekday and
   time; 아침(7시)·낮(12시)·밤(22시) or the next weekday set through the game's own clock setting (InitTime) — the device clock
   stays, only the game's offsets change.
@@ -31,16 +31,19 @@ import tempfile
 from pathlib import Path
 
 import kr_guide_data as D
+import kr_guide_dex as X
 
 HERE = Path(__file__).resolve().parent
 GUIDE_BANK = 0x7D
 SCGB_DIPLOMA = 8
-LINE_TILES = 17                     # list column 2 .. 18 inside the frame
 NEXT = 0x59                         # line break of the Korean text engine (the START menu descriptions use it; $4E is not one)
-MAX_GRASS_LINES, MAX_WATER_LINES = 3, 1
-GOAL_LINES = 6
-DONE_COL = 16                       # guide.asm DONE_COL ('끝' on the legend page)
+COLS, BODY_LINES = 20, 7            # guide.asm: a text line and the body lines of a screen
+GLYPHS = 128                        # Hangul tiles the text engine can show at once (WRAM bank 2 $D000-$D0FF, 2 bytes each — 7F:41CB)
+PERCENT_CODE = 0x0B6D               # an empty code after the font's symbols
+PERCENT_GLYPH = bytes(8) + bytes([0x62, 0x64, 0x08, 0x10, 0x26, 0x46, 0x00, 0x00])
 LEGEND_ORDER = ["ARTICUNO", "ZAPDOS", "MOLTRES", "MEWTWO", "MEW", "CELEBI", "HO_OH", "LUGIA"]
+# These encounters are inside a specific part of the landmark rather than outdoors.
+LEGEND_PLACE_SUFFIX = {"ARTICUNO": "체육관", "MEWTWO": "가장 안쪽", "HO_OH": "꼭대기", "LUGIA": "지하"}
 
 # (condition, text): event flag or badge, in story order (leader and item names as the Korean ROM writes them)
 # 전설과 환상: 날개가 있어야 만나는 두 전설 아래 줄(사용자 지시 2026-11-24) — 판마다 받는 곳이 다르다(maps/PewterCity.asm·RadioTower5F.asm checkver:
@@ -54,40 +57,40 @@ LEGEND_NOTES = {
     ("GOLD", "CELEBI"): ["사천왕을 이긴 뒤 나타난다"],
     ("SILVER", "CELEBI"): ["사천왕을 이긴 뒤 나타난다"],
 }
-GOALS = [
-    (("event", "EVENT_GOT_A_POKEMON_FROM_ELM"), "연두마을 공박사의\n연구소에서\n포켓몬을 받자"),
-    (("event", "EVENT_GOT_MYSTERY_EGG_FROM_MR_POKEMON"), "30번 도로 북쪽 끝\n집에 심부름을 가자"),
-    (("event", "EVENT_GAVE_MYSTERY_EGG_TO_ELM"), "받은 알을 연두마을\n공박사에게\n가져가자"),
-    (("johto", "ZEPHYRBADGE"), "도라지시티 체육관\n관장 비상을 이기자"),
-    (("event", "EVENT_CLEARED_SLOWPOKE_WELL"), "고동마을 야돈 우물의\n로켓단을 쫓아내자"),
-    (("johto", "HIVEBADGE"), "고동마을 체육관\n관장 호일을 이기자"),
-    (("event", "EVENT_GOT_HM01_CUT"), "너도밤나무 숲에서\n파오리를 찾아 주고\n풀베기를 받자"),
-    (("johto", "PLAINBADGE"), "금빛시티 체육관\n관장 꼭두를 이기자\nHM01 풀베기-너도밤나무 숲"),
-    (("event", "EVENT_FOUGHT_SUDOWOODO"), "금빛시티 꽃집에서\n꼬부기 물뿌리개를\n받아 36번 도로의\n나무에 뿌리자"),
-    (("event", "EVENT_RELEASED_THE_BEASTS"), "인주시티 불탄 탑\n지하에 가 보자"),
-    (("johto", "FOGBADGE"), "인주시티 체육관\n관장 유빈을 이기자"),
-    (("event", "EVENT_GOT_HM03_SURF"), "인주시티 전통 무용수\n다섯을 모두 이기고\n파도타기를 받자"),
-    (("johto", "STORMBADGE"), "41번 도로 바다를\n건너 진청시티\n체육관 관장 사도를\n이기자\nHM03 파도타기-인주시티\nHM04 괴력-담청시티"),
-    (("event", "EVENT_JASMINE_RETURNED_TO_GYM"), "진청시티 약국에서\n비전 신약을 받아\n담청등대 꼭대기의\n규리에게 주자"),
-    (("johto", "MINERALBADGE"), "담청시티 체육관\n관장 규리를 이기자"),
-    (("event", "EVENT_CLEARED_ROCKET_HIDEOUT"), "분노의 호수에서\n목호를 만나고\n황토마을 로켓단\n아지트를 무찌르자\nHM03 파도타기-인주시티"),
-    (("johto", "GLACIERBADGE"), "황토마을 체육관\n관장 류옹을 이기자"),
-    (("event", "EVENT_CLEARED_RADIO_TOWER"), "금빛시티 라디오타워의\n로켓단을 쫓아내자\n지하의 열쇠-타워 5층\n카드키-금빛 지하창고"),
-    (("johto", "RISINGBADGE"), "검은먹시티 체육관\n관장 이향을 이기고\n용의 굴 시험을\n마치자\nHM04 괴력-담청시티\nHM06 바다 회오리-황토마을"),
-    (("event", "EVENT_BEAT_ELITE_FOUR"), "연두마을 동쪽\n27번 도로로 가서\n석영고원 사천왕과\n챔피언을 이기자\nHM03 파도타기-인주시티\nHM07 폭포오르기-얼음샛길"),
-    (("event", "EVENT_GOT_SS_TICKET_FROM_ELM"), "연두마을 공박사에게\n승선 티켓을 받자\n(웅취는 전화로\n가방에 들어온다)"),
-    (("kanto", "THUNDERBADGE"), "담청시티 항구에서\n쾌속선을 타고\n갈색시티 체육관\n관장 마티스를 이기자\n승선 티켓-공박사 연구소\nHM01 풀베기-너도밤나무 숲"),
-    (("event", "EVENT_RETURNED_MACHINE_PART"), "발전소에 가 보고\n잃어버린 기계부품을\n찾아 주자\n기계부품-블루시티 체육관\nHM03 파도타기-인주시티"),
-    (("kanto", "MARSHBADGE"), "노랑시티 체육관\n관장 초련을 이기자"),
-    (("kanto", "RAINBOWBADGE"), "무지개시티 체육관\n관장 민화를 이기자\nHM01 풀베기-너도밤나무 숲"),
-    (("kanto", "SOULBADGE"), "연분홍시티 체육관\n관장 도희를 이기자"),
-    (("kanto", "CASCADEBADGE"), "블루시티 체육관\n관장 이슬을 이기자"),
-    (("kanto", "BOULDERBADGE"), "회색시티 체육관\n관장 웅을 이기자"),
-    (("kanto", "VOLCANOBADGE"), "쌍둥이섬 체육관\n관장 강연을 이기자\nHM03 파도타기-인주시티"),
-    (("kanto", "EARTHBADGE"), "상록시티 체육관\n관장 그린을 이기자"),
-    (("event", "EVENT_RED_IN_MT_SILVER"), "28번 도로 끝\n은빛 산 꼭대기의\n레드를 이기자\nHM05 플래시-모다피의 탑"),
+GOALS = [   # (condition, heading (HeartGold's for the same step; Gold/Silver-only steps use the place), what to do)
+    (("event", "EVENT_GOT_A_POKEMON_FROM_ELM"), "첫 포켓몬", "연두마을 공박사의\n연구소에서 받자"),
+    (("event", "EVENT_GOT_MYSTERY_EGG_FROM_MR_POKEMON"), "포켓몬 할아버지", "30번 도로 북쪽 끝 집에\n심부름을 가자"),
+    (("event", "EVENT_GAVE_MYSTERY_EGG_TO_ELM"), "공박사 연구소", "받은 알을 연두마을\n공박사에게 가져가자"),
+    (("johto", "ZEPHYRBADGE"), "도라지시티 체육관", "관장 비상을 이기자"),
+    (("event", "EVENT_CLEARED_SLOWPOKE_WELL"), "야돈의 우물", "고동마을 야돈 우물의\n로켓단을 쫓아내자"),
+    (("johto", "HIVEBADGE"), "고동마을 체육관", "관장 호일을 이기자"),
+    (("event", "EVENT_GOT_HM01_CUT"), "너도밤나무 숲", "파오리를 찾아 주고\n풀베기를 받자"),
+    (("johto", "PLAINBADGE"), "금빛시티 체육관", "관장 꼭두를 이기자\nHM01 풀베기-너도밤나무 숲"),
+    (("event", "EVENT_FOUGHT_SUDOWOODO"), "36번 도로", "금빛시티 꽃집에서\n꼬부기 물뿌리개를 받아\n36번 도로의 나무에\n뿌리자"),
+    (("event", "EVENT_RELEASED_THE_BEASTS"), "불탄 탑", "인주시티 불탄 탑\n지하에 가 보자"),
+    (("johto", "FOGBADGE"), "인주시티 체육관", "관장 유빈을 이기자"),
+    (("event", "EVENT_GOT_HM03_SURF"), "파도타기", "인주시티 전통 무용수\n다섯을 모두 이기고\n파도타기를 받자"),
+    (("johto", "STORMBADGE"), "진청시티 체육관", "41번 도로 바다를 건너\n관장 사도를 이기자\nHM03 파도타기-인주시티\nHM04 괴력-담청시티"),
+    (("event", "EVENT_JASMINE_RETURNED_TO_GYM"), "등대의 아픈 전룡", "진청시티 약국에서\n비전 신약을 받아\n담청등대 꼭대기의\n규리에게 주자"),
+    (("johto", "MINERALBADGE"), "담청시티 체육관", "관장 규리를 이기자"),
+    (("event", "EVENT_CLEARED_ROCKET_HIDEOUT"), "황토마을 아지트", "분노의 호수에서 목호를\n만나고 황토마을 로켓단\n아지트를 무찌르자\nHM03 파도타기-인주시티"),
+    (("johto", "GLACIERBADGE"), "황토마을 체육관", "관장 류옹을 이기자"),
+    (("event", "EVENT_CLEARED_RADIO_TOWER"), "금빛시티 라디오타워", "로켓단을 쫓아내자\n지하의 열쇠-타워 5층\n카드키-금빛 지하창고"),
+    (("johto", "RISINGBADGE"), "검은먹시티 체육관", "관장 이향을 이기고\n용의 굴 시험을 마치자\nHM04 괴력-담청시티\nHM06 바다 회오리-황토마을"),
+    (("event", "EVENT_BEAT_ELITE_FOUR"), "포켓몬리그", "연두마을 동쪽 27번 도로로\n가서 석영고원 사천왕과\n챔피언을 이기자\nHM03 파도타기-인주시티\nHM07 폭포오르기-얼음샛길"),
+    (("event", "EVENT_GOT_SS_TICKET_FROM_ELM"), "승선 티켓", "연두마을 공박사에게 받자\n(웅취는 전화로 가방에\n들어온다)"),
+    (("kanto", "THUNDERBADGE"), "갈색시티 체육관", "담청시티 항구에서\n쾌속선을 타고\n관장 마티스를 이기자\n승선 티켓-공박사 연구소\nHM01 풀베기-너도밤나무 숲"),
+    (("event", "EVENT_RETURNED_MACHINE_PART"), "발전소", "발전소에 가 보고 잃어버린\n기계부품을 찾아 주자\n기계부품-블루시티 체육관\nHM03 파도타기-인주시티"),
+    (("kanto", "MARSHBADGE"), "노랑시티 체육관", "관장 초련을 이기자"),
+    (("kanto", "RAINBOWBADGE"), "무지개시티 체육관", "관장 민화를 이기자\nHM01 풀베기-너도밤나무 숲"),
+    (("kanto", "SOULBADGE"), "연분홍시티 체육관", "관장 도희를 이기자"),
+    (("kanto", "CASCADEBADGE"), "블루시티 체육관", "관장 이슬을 이기자"),
+    (("kanto", "BOULDERBADGE"), "회색시티 체육관", "관장 웅을 이기자"),
+    (("kanto", "VOLCANOBADGE"), "쌍둥이섬 체육관", "관장 강연을 이기자\nHM03 파도타기-인주시티"),
+    (("kanto", "EARTHBADGE"), "상록시티 체육관", "관장 그린을 이기자"),
+    (("event", "EVENT_RED_IN_MT_SILVER"), "은빛 산", "28번 도로 끝 은빛 산\n꼭대기의 레드를 이기자\nHM05 플래시-모다피의 탑"),
 ]
-GOAL_DONE = "모든 목표를 마쳤다!\n전설과 환상, 도감\n안내를 보자"
+GOAL_DONE = ("모든 목표를 마쳤다!", "전설·환상 쪽과\n도감 안내 쪽을 보자")
 # wRoamMon1 comes from wRoamMon1MapGroup (struct: species, level, group, number, HP, DVs) — the species address
 # alone also matches unrelated Korean code
 RAM = ["wEventFlags", "wJohtoBadges", "wKantoBadges", "wPokedexCaught", "wRoamMon1MapGroup", "wStringBuffer1",
@@ -153,6 +156,19 @@ def find_symbols(d):
     s["UpdateTime"] = _ops(d, w, 1)[0]
     s["hHours"], s["hMinutes"], s["hSeconds"] = (0xFF00 | d[w + k] for k in (4, 9, 14))
     s["InitTime"] = w + 20
+    # the scrolling pages: held directions, the attribute map, the glyph cache's 'free what is not on the screen', the palette
+    # buffer in WRAM bank 0 (ClearPalettes fills wBGPals2 = wBGPals1 + $80), and the sound call
+    # WaitBGMap sends no palettes; this one sends tiles and attributes together (home/tilemap.asm CGBOnly_CopyTilemapAtOnce)
+    s["CopyTilemapAtOnce"] = _one(d, "CGBOnly_CopyTilemapAtOnce", "f0 ?? a7 28 b5 3b e5 f5 e5 f8 06 36 7f 2b 36 ?? 2b 36 ?? e1 f1 cd")
+    s["hJoyLast"] = s["hJoyPressed"] + 2
+    o = _one(d, "JoyTextDelay", "cd ?? ?? f0 ?? a7 f0 ?? 28 02 f0 ?? e0 ?? f0 ?? a7 28 06 3e 0f")
+    assert d[o + 7] == s["hJoyPressed"] & 0xFF and d[o + 13] == s["hJoyLast"] & 0xFF, "hJoyLast"
+    o = _one(d, "glyph attribute", "01 ?? ?? 09 cb de 01 ec ff 09 cb de")
+    s["wAttrmap"] = s["wTilemap"] + _ops(d, o, 1)[0]
+    s["FreeOldGlyphs"] = _one(d, "FreeOldGlyphs", "3b e5 f5 e5 f8 06 36 7f 2b 36 41 2b 36 80 e1 f1 cd ?? ?? 33 33 33 c9")
+    o = _one(d, "ClearPalettes", "af e0 47 e0 48 e0 49 c9 21 ?? ?? 01 80 00 3e ff")
+    s["wBGPals1"] = _ops(d, o, 9)[0] - 0x80
+    s["PlaySFX"] = _one(d, "PlaySFX", "e5 d5 c5 f5 cd ?? ?? 30 ?? fa ?? ?? bb 38")
     s["GetWeekday"] = _one(d, "GetWeekday", "fa ?? ?? d6 07 30 fc c6 07 c9")
     return s, {"items": items, "items_ref": ref[0], "pack_site": pack, "exit_site": tail + 5}
 
@@ -161,6 +177,7 @@ def charmap(rom_bytes):
     import kr_charset
     double = kr_charset.hangul()
     double.update(kr_charset.SYMBOLS)
+    double["%"] = PERCENT_CODE
     single = kr_charset.single_bytes(HERE.parent)
 
     def enc(text):
@@ -192,25 +209,8 @@ def mon_names(d):
     return names
 
 
-def wild_tables(d, start):
-    """[(group, num, [morn], [day], [nite]) ...], [(group, num, [water])] — Johto grass, water, Kanto grass, water"""
-    grass, water, o = [], [], start
-    for kind in ("grass", "water", "grass", "water"):
-        while d[o] != 0xFF:
-            g, n = d[o], d[o + 1]
-            if kind == "grass":
-                sl = [d[o + 5 + 2 * k + 1] for k in range(21)]
-                grass.append((g, n, sl[0:7], sl[7:14], sl[14:21]))
-                o += 47
-            else:
-                water.append((g, n, [d[o + 3 + 2 * k + 1] for k in range(3)]))
-                o += 9
-        o += 1
-    return grass, water
-
-
 def wild_tables_lv(d, start):
-    """like wild_tables with levels: [(group, num, [(level, species)] morn, day, nite)], [(group, num, [(level, species)])]"""
+    """Johto grass, water, Kanto grass, water: [(group, num, [(level, species)] morn, day, nite)], [(group, num, [(level, species)])]"""
     grass, water, o = [], [], start
     for kind in ("grass", "water", "grass", "water"):
         while d[o] != 0xFF:
@@ -226,30 +226,6 @@ def wild_tables_lv(d, start):
     return grass, water
 
 
-def marked_list(species, names, enc):
-    """distinct species, each after a blank tile for its caught mark -> (string, number of lines, species in order);
-    no species -> '없음' (no blanks, no species bytes)
-
-    The species bytes go right after the string's end mark: guide.asm DrawMarks walks the string as PlaceString
-    drew it and, at the n-th blank ($7F, only used before names here), puts MARK_TILE when the n-th species is
-    caught (8x16 text of a line at tile row r covers rows r-1 and r; the mark goes on row r). Positions are not
-    stored — the guide bank has no room for them."""
-    seen, lines, cur, w = [], [], bytearray(), 0
-    for sp in species:
-        if sp in seen or sp == 0:
-            continue
-        seen.append(sp)
-        raw, width = names[sp]
-        if w and w + 1 + width > LINE_TILES:
-            lines.append(bytes(cur)); cur, w = bytearray(), 0
-        cur.append(0x7F)
-        cur += raw
-        w += 1 + width
-    if cur:
-        lines.append(bytes(cur))
-    return (bytes([NEXT]).join(lines), len(lines), seen) if lines else (enc("없음"), 1, [])
-
-
 def db(b):
     return "\tdb " + ", ".join(f"${x:02X}" for x in b)
 
@@ -262,9 +238,8 @@ def width(raw):
     return w
 
 
-def check_lines(name, raw, most_lines, tiles=LINE_TILES):
-    lines = raw.split(bytes([NEXT]))
-    assert len(lines) <= most_lines and all(width(x) <= tiles for x in lines), f"{name}: too long for the page"
+def check_width(name, raw, cols=COLS):
+    assert NEXT not in raw and width(raw) <= cols, f"{name}: {width(raw)} columns"
 
 
 class Facts:
@@ -274,23 +249,23 @@ class Facts:
         self.repo, self.d = Path(repo), d
         self.en = Path(en_rom).read_bytes()
         self.sym = D.en_symbols(en_sym)
+        self.version = "SILVER" if b"SLV" in self.en[0x134:0x144] else "GOLD"
         self.ram = {k: D.find_ram(self.en, bytes(d), self.sym[k][1]) for k in RAM}
         self.species = D.species_names(self.repo)
         self.maps = D.map_table(self.repo)
-        self.trees, self.rock = D.tree_species(self.repo, d, self.maps)
+        self.trees = D.tree_maps(self.repo, d, self.maps)
         names = set(self.species) | {lm for _, _, lm, _ in self.maps.values()} | {f for *_, f in self.maps.values()}
-        names |= {c for (k, c), _ in GOALS} | {"EVENT_RELEASED_THE_BEASTS", "NUM_LANDMARKS"}
+        names |= {c for (k, c), *_ in GOALS} | {"EVENT_RELEASED_THE_BEASTS", "NUM_LANDMARKS", "LANDMARK_PALLET_TOWN", "LANDMARK_SILVER_CAVE"}
         self.legends = D.legends(self.repo, LEGEND_ORDER)
         names |= {f for *_, f in self.legends}
         self.towns = D.town_npcs(self.repo)
         names |= {r["a"] for r in self.towns if r["kind"] == "item"}
-        self.keys = D.key_items(self.repo, "SILVER" if b"SLV" in self.en[0x134:0x144] else "GOLD")
+        self.keys = D.key_items(self.repo, self.version)
         names |= {item for item, *_ in self.keys if item}
         self.C = D.consts(self.repo, names)
         self.place = D.landmark_names(self.en, self.sym, d, self.C["NUM_LANDMARKS"])
         self.landmark_of = {(g, n): self.C[lm] for g, n, lm, _ in self.maps.values()}
         self.fishgroup_of = {(g, n): self.C[f] for g, n, _, f in self.maps.values()}
-        self.grass, self.water = wild_tables(d, wild_start)
         self.grass_lv, self.water_lv = wild_tables_lv(d, wild_start)
 
     def flag(self, kind, name):
@@ -302,88 +277,6 @@ class Facts:
         return self.ram["wJohtoBadges" if kind == "johto" else "wKantoBadges"], 1 << n
 
 
-def dex_strings(f, names, enc):
-    """species id -> raw string 'name where' (the earliest place among the location sources)"""
-    sid = {s: i + 1 for i, s in enumerate(f.species)}
-    best = {}                       # species id -> (landmark, priority, method)
-
-    def offer(sp, mapid, prio, method):
-        lm = f.landmark_of.get(mapid)
-        if lm is None:
-            return
-        key = (lm, prio)
-        if sp not in best or key < best[sp][:2]:
-            best[sp] = (lm, prio, method)
-    for g, n, *times in f.grass:
-        for t in times:
-            for sp in t:
-                offer(sp, (g, n), 0, "")
-    fish = D.fish_species(f.repo)
-    for g, n, sl in f.water:
-        for sp in sl:
-            offer(sp, (g, n), 0, "")
-        for s in fish.get(f.fishgroup_of.get((g, n)), ()):
-            offer(sid[s], (g, n), 1, "낚시")
-    for mapid, sps in f.trees:
-        for sp in sps:
-            offer(sp, mapid, 2, "박치기")
-    for mname, cmd, s, _ in D.map_scripts(f.repo):
-        if mname in D.NOT_A_SOURCE or s in D.ROAMERS or s not in sid:
-            continue
-        g, n, _, _ = f.maps[mname]
-        offer(sid[s], (g, n), 3, {"loadwildmon": "만남", "givepoke": "선물", "giveegg": "알 선물"}[cmd])
-    # fossil gift added by kr_patch.patch_fossil_gift (not in the source scripts)
-    g, n, _, _ = f.maps["RuinsOfAlphResearchCenter"]
-    for s in ("OMANYTE", "KABUTO", "AERODACTYL"):
-        offer(sid[s], (g, n), 3, "선물")
-    for mname, s in D.trades(f.repo):
-        g, n, _, _ = f.maps[mname]
-        offer(sid[s], (g, n), 4, "교환")
-    g, n, _, _ = f.maps["NationalParkBugContest"]
-    for s in D.contest_species(f.repo):
-        offer(sid[s], (g, n), 2, "곤충채집")
-    evos = D.evolutions(f.en, f.sym)
-    pre = {}
-    for a, outs in evos.items():
-        for b in outs:
-            pre.setdefault(b, a)
-    rock = f.rock
-    roam = {sid[s] for s in D.ROAMERS}
-    # obtainable in this game: a direct source, or evolve an obtainable one, or breed an obtainable evolution
-    can = set(best) | rock | roam
-    while True:
-        more = {sp for sp in range(1, 252) if sp not in can and (pre.get(sp) in can or any(e in can for e in evos[sp]))}
-        if not more:
-            break
-        can |= more
-    out = {}
-    for sp in range(1, 252):
-        name = names[sp][0]
-        if sp in roam:
-            parts = [name, enc("배회"), enc("웅취")]   # 사천왕 뒤 공박사 전화로 들어오는 웅취(kr_patch patch_elm_phone_ungchwi)
-        elif sp in best:
-            lm, _, method = best[sp]
-            parts = [name, f.place[lm]] + ([enc(method)] if method else [])
-        elif sp in rock:
-            parts = [name, enc("바위깨기")]
-        elif pre.get(sp) in can:
-            parts = [name, names[pre[sp]][0], enc("진화")]
-        elif any(e in can for e in evos[sp]):
-            parts = [name, names[next(e for e in evos[sp] if e in can)][0], enc("알")]
-        else:
-            parts = [name, enc("통신 교환")]
-        raw = b"\x7f".join(parts)
-        if width(raw) > LINE_TILES:
-            raw = b"\x7f".join([parts[0], parts[1].replace(b"\x7f", b"")] + parts[2:])
-        assert width(raw) <= LINE_TILES, f"dex line too long: {sp}"
-        out[sp] = raw
-    return out
-
-
-# ---- 이 맵 출현 table pages (user 2026-11-18/24: the same table as the 3rd/4th-generation guides) ----
-WILD_LINES = 7                       # body lines per screen (rows 4, 6, ... 16; title on row 2)
-WILD_COLS = 18                       # columns 1 .. 18 inside the frame
-PCT_HEAD = "확률"                     # the Korean font has no '%': the method line says 확률 above the numbers
 WALK_LABEL = {"ROUTE": "풀숲", "TOWN": "풀숲", "CAVE": "동굴", "DUNGEON": "동굴"}   # other maps (towers, ruins): 건물 안
 TIMES = ("아침", "낮", "밤")
 
@@ -396,8 +289,7 @@ def map_environments(repo):
 
 def fish_rods(repo):
     """({fishgroup 1-based: [old, good, super]}, [time groups (day SPECIES, level, nite SPECIES, level)]) — each rod a list of
-    (percent, SPECIES or ('time', n), level); an entry's chance is its cumulative percent minus the one before
-    (data/wild/fish.asm — 'percent + 1' is rounding). The game picks evenly (kr_patch patch_even_fish_tree) — wild_sections shows that"""
+    (SPECIES or ('time', n), level). The table's percentages are left out: the game weighs species (kr_patch patch_even_fish_tree)"""
     text = (Path(repo) / "data/wild/fish.asm").read_text(encoding="utf-8")
     table = re.findall(r"^\s*fishgroup [^,]+, (\.\w+),\s*(\.\w+),\s*(\.\w+)", text, re.M)
     blocks, cur, times, in_time = {}, None, [], False
@@ -415,29 +307,25 @@ def fish_rods(repo):
             if m:
                 times.append((m.group(1), int(m.group(2)), m.group(3), int(m.group(4))))
             continue
-        m = re.match(r"\s*db\s+(\d+) percent(?: \+ 1)?,\s*(?:time_group (\d+)|(\w+),\s*(\d+))", line)
+        m = re.match(r"\s*db\s+\d+ percent(?: \+ 1)?,\s*(?:time_group (\d+)|(\w+),\s*(\d+))", line)
         if m and cur is not None:
-            cur.append((int(m.group(1)), ("time", int(m.group(2))) if m.group(2) else m.group(3), int(m.group(4) or 0)))
+            cur.append((("time", int(m.group(1))) if m.group(1) else m.group(2), int(m.group(3) or 0)))
     out = {}
     for k, labels in enumerate(table, 1):
         rods = []
         for lb in labels:
-            prev, rod = 0, []
-            for thr, what, lv in blocks[lb]:
-                rod.append((thr - prev, what, lv))
-                prev = thr
-            rods.append(rod)
+            rods.append(blocks[lb])
         out[k] = rods
     return out, times
 
 
 def wild_sections(f, g, n, env, fish, ftimes, trim=True):
-    """[(label, [(species, min level, max level, percent, full candidates)])] in screen order.
+    """[(label, [(species, min level, max level, full candidates)])] in screen order. The chance is not here: it depends on
+    what is caught (guide.asm LineRate) and needs the full candidates even when lines are trimmed.
 
-    trim (user 2026-12-07 "페이지가 엄청 길더라고" — every release): lists that are the same are written once under a joined
-    label (아침·낮, 낡은·좋은), a species that is in every time of day is written under the first one only (아침), and a
-    species every rod catches under the first rod only (낡은낚싯대); a section left empty is dropped. So a species on the
-    아침 lines may also be out at 낮·밤 — the user's choice. trim=False gives the full lists (tools/kr_test/wild_trim.py
+    trim: identical time lists share a label (아침·낮), a species in every time of day appears under the first time only,
+    and a species found with all three rods appears under the old rod only. Rod labels remain separate even when empty.
+    So a species on the 아침 lines may also be out at 낮·밤 — the user's choice. trim=False gives the full lists (guide_pages
     checks that no species is lost)"""
     sid = {s: i + 1 for i, s in enumerate(f.species)}
     grass = {(a, b): (m, dy, nt) for a, b, m, dy, nt in f.grass_lv}
@@ -445,38 +333,24 @@ def wild_sections(f, g, n, env, fish, ftimes, trim=True):
     out = []
 
     def even(slots):
-        """Keep the full candidate set on each row before any display trimming."""
+        """one row per species, each with the full candidate set"""
         rows = {}
         for lv, sp in slots:
             if sp:
                 lo, hi = rows.get(sp, (lv, lv))
                 rows[sp] = (min(lo, lv), max(hi, lv))
         candidates = tuple(rows)
-        return [(sp, lo, hi, 100 // len(rows), candidates) for sp, (lo, hi) in rows.items()]
+        return [(sp, lo, hi, candidates) for sp, (lo, hi) in rows.items()]
 
-    def merge(entries):
-        rows = {}
-        for pct, sp, lv in entries:
-            p0, lo, hi = rows.get(sp, (0, lv, lv))
-            rows[sp] = (p0 + pct, min(lo, lv), max(hi, lv))
-        return [(sp, lo, hi, p) for sp, (p, lo, hi) in rows.items()]
-
-    def groups_of(names, lists, key=None):
+    def groups_of(names, lists):
         """[[names], list] — equal lists joined (trim: any two, else neighbours only); trim: a species of every group stays in the first"""
         groups = []
         for nm, rows in zip(names, lists):
-            same = [q for q in (groups if trim else groups[-1:]) if (key or (lambda r: r))(q[1]) == (key or (lambda r: r))(rows)]
+            same = [q for q in (groups if trim else groups[-1:]) if q[1] == rows]
             if same:
                 same[0][0].append(nm)
             else:
                 groups.append([[nm], rows])
-        return groups
-
-    def drop_common(groups, species_of, strip):
-        if trim and len(groups) > 1:
-            common = set.intersection(*(species_of(q[1]) for q in groups))
-            for q in groups[1:]:
-                q[1] = strip(q[1], common)
         return groups
 
     def by_time(label, names, lists):
@@ -484,7 +358,10 @@ def wild_sections(f, g, n, env, fish, ftimes, trim=True):
         groups = groups_of(names, lists)
         if len(groups) == 1:
             return [(label, groups[0][1])]
-        drop_common(groups, lambda rows: {r[0] for r in rows}, lambda rows, c: [r for r in rows if r[0] not in c])
+        if trim:
+            common = set.intersection(*({r[0] for r in rows} for _, rows in groups))
+            for q in groups[1:]:
+                q[1] = [r for r in q[1] if r[0] not in common]
         return [(f"{label} {'·'.join(ts)}", rows) for ts, rows in groups if rows]
     if (g, n) in grass:
         out += by_time(WALK_LABEL.get(env, "건물 안"), TIMES, [even(t) for t in grass[(g, n)]])
@@ -493,31 +370,25 @@ def wild_sections(f, g, n, env, fish, ftimes, trim=True):
         rods = []
         for rod in fish.get(f.fishgroup_of.get((g, n)), ()):
             day, nite = [], []
-            for _, what, lv in rod:
-                pct = 0
+            for what, lv in rod:
                 if isinstance(what, tuple):
                     ds, dl, ns, nl = ftimes[what[1]]
-                    day.append((pct, sid[ds], dl))
-                    nite.append((pct, sid[ns], nl))
+                    day.append((dl, sid[ds]))
+                    nite.append((nl, sid[ns]))
                 else:
-                    day.append((pct, sid[what], lv))
-                    nite.append((pct, sid[what], lv))
+                    day.append((lv, sid[what]))
+                    nite.append((lv, sid[what]))
             # every distinct species of the rod (time groups resolved) has the same chance — kr_patch patch_even_fish_tree,
             # user report 2026-11-24
-            rods.append(tuple([(sp, lo, hi, 100 // len(rows), tuple(r[0] for r in rows))
-                               for sp, lo, hi, _ in rows] for rows in (merge(day), merge(nite))))
-        groups = groups_of(("낡은", "좋은", "대단한"), rods)
-        drop_common(groups, lambda dn: {r[0] for rows in dn for r in rows},
-                    lambda dn, c: tuple([r for r in rows if r[0] not in c] for rows in dn))
-        for rs, (d, nt) in groups:
-            label = rs[0] + "낚싯대" if len(rs) == 1 else "·".join(rs)
-            out += by_time(label, ("아침·낮", "밤"), [d, nt]) if d or nt else []
-        if trim:                                 # a rod whose species are all under an earlier one keeps its label (where to get it)
-            for rod in ("낡은", "좋은", "대단한")[:len(rods)]:
-                if not any(rows and rod in rod_names(label) for label, rows in out):
-                    out.append((f"{rod}낚싯대", []))
-            order = ["낡은", "좋은", "대단한"]
-            out.sort(key=lambda s: order.index(rod_names(s[0])[0]) if rod_names(s[0]) else -1)   # stable: rods in this order
+            rods.append((even(day), even(nite)))
+        common = (set.intersection(*({r[0] for rows in dn for r in rows} for dn in rods))
+                  if trim and len(rods) == 3 else set())
+        for index, (rod, (day, night)) in enumerate(zip(("낡은", "좋은", "대단한"), rods)):
+            if index:
+                day = [r for r in day if r[0] not in common]
+                night = [r for r in night if r[0] not in common]
+            label = rod + "낚싯대"
+            out.extend(by_time(label, ("아침·낮", "밤"), [day, night]) if day or night else [(label, [])])
     return [(label, rows) for label, rows in out if rows or (trim and rod_names(label))]
 
 
@@ -527,9 +398,8 @@ METHOD_PLACE = {"파도타기": ("HM_SURF", "인주시티 전통 무용장"), "�
 
 
 def rod_names(label):
-    """['낡은', '좋은'] of '낡은·좋은 아침·낮', ['낡은'] of '낡은낚싯대 밤', [] of any other label"""
-    first = label.split(" ")[0].replace("낚싯대", "")
-    return [r for r in first.split("·") if r in ("낡은", "좋은", "대단한")]
+    """['낡은'] of '낡은낚싯대 밤', [] of any other label"""
+    return [r for r in ("낡은", "좋은", "대단한") if label.startswith(r + "낚싯대")]
 
 
 def check_method_places(f, enc):
@@ -541,76 +411,84 @@ def check_method_places(f, enc):
         assert where.endswith(text.split(" ")[-1]), text
 
 
-def method_lines(label, enc):
-    """the '받는 곳' lines under a method label; a joined rod label names each rod"""
+def method_note(label, enc):
+    """the 받는 곳 line under a method heading ([] for methods that need nothing)"""
     methods = ["파도타기"] if label.startswith("파도타기") else rod_names(label)
-    if len(methods) == 1:
-        return [(methods[0], b"\x7f" + enc("받는 곳 " + METHOD_PLACE[methods[0]][1]))]
-    return [(m, b"\x7f" + enc(f"{m} {METHOD_PLACE[m][1]}")) for m in methods]
+    return [enc("받는 곳: " + METHOD_PLACE[m][1]) for m in methods]
 
 
-def wild_pages(sections, place, names, enc, single):
-    """[(title, body, marks)] — 7 body lines a screen; a screen that starts inside a method repeats its label first; a label
-    is never alone on the last line. Species line: blank (caught mark) + name (5 tiles) + blank + 'Lv' level range (7) +
-    percent right-aligned (4) = 18 tiles; label line: label + '확률' at the right end"""
-    def asc(t):
-        return bytes(single[c] for c in t)
+class GuideList:
+    """One page: a title and lines. A line is (kind, text, …):
+    ("text" | "head" | "note", raw), ("mon" | "place", raw, species, candidates), ("legend", raw, flag address, mask, species),
+    ("roam", raw, roam struct, species), ("progress", raw). repeat: 이 맵 출현 (a method's heading is drawn again on top)"""
+    KINDS = {"text": 0, "head": 1, "note": 2, "mon": 3, "place": 4, "legend": 5, "roam": 6, "progress": 7}
 
-    def pad(raw, w):
-        return raw + b"\x7f" * (w - width(raw))
-    lines = []                                   # (kind, raw, species, full candidates)
-    told = set()                                 # 받는 곳 once per method (낡은낚싯대 아침·낮 / 밤)
-    for label, rows in sections:
-        head = enc(label)
-        assert width(head) + 2 <= WILD_COLS, label
-        lines.append(("head", pad(head, WILD_COLS - 2) + (enc(PCT_HEAD) if rows else b"\x7f\x7f"), None, ()))
-        for method, raw in method_lines(label, enc):
-            if method not in told:
-                told.add(method)
-                assert width(raw) <= WILD_COLS, method
-                lines.append(("note", raw, None, ()))
-        for sp, lo, hi, pct, candidates in rows:
-            lv = asc("Lv" + (f"{lo}" if lo == hi else f"{lo}-{hi}"))
-            p = asc(str(pct))
-            raw = b"\x7f" + pad(names[sp][0], 5) + b"\x7f" + pad(lv, 7) + b"\x7f" * (4 - width(p)) + p
-            assert width(raw) == WILD_COLS, (sp, lo, hi, pct)
-            lines.append(("sp", raw, sp, candidates))
-    screens, i = [], 0
-    while i < len(lines):
-        cur = []
-        if lines[i][0] != "head":
-            k = i
-            while lines[k][0] != "head":
-                k -= 1
-            cur.append(lines[k])
-        while i < len(lines) and len(cur) < WILD_LINES:
-            if lines[i][0] == "head" and cur and len(cur) == WILD_LINES - 1:
-                break
-            cur.append(lines[i])
-            i += 1
-        screens.append(cur)
-    out = []
-    base = place + b"\x7f" + enc("출현")
-    for k, cur in enumerate(screens):
-        num = asc(f"{k + 1}/{len(screens)}")
-        title = base if width(base) + 1 + width(num) <= WILD_COLS - 1 else place
-        title = pad(title, WILD_COLS - 1 - width(num)) + num
-        body = bytes([NEXT]).join(raw for _, raw, _, _ in cur)
-        groups = {}
-        for ln, (kind, _, sp, candidates) in enumerate(cur):
-            if kind == "sp":
-                assert 1 <= len(candidates) <= 8 and sp in candidates
-                groups.setdefault(candidates, []).append((ln, sp))
-        marks = b"".join(bytes([len(candidates), *candidates, len(entries)]) +
-                         b"".join(bytes([ln, sp]) for ln, sp in entries)
-                         for candidates, entries in groups.items()) + b"\x00"
-        out.append((title, body, marks))
+    def __init__(self, title, lines, repeat=False, caught=False):
+        self.title, self.lines, self.repeat, self.caught = title, lines, repeat, caught
+        assert 1 <= len(lines) <= 255
+        self.positions = next(p for p in range(len(lines)) if len(lines) - p + len(self.repeated(p)) <= BODY_LINES) + 1
+        for line in lines:
+            limit = {"mon": COLS - 6, "place": COLS - 6, "legend": COLS - 4}.get(line[0], COLS)
+            check_width(line[0], line[1], limit)
+        check_width("title", title, COLS - 11 if caught else COLS - (len(f"{self.positions}") * 2 + 2 if self.positions > 1 else 0))
+
+    def repeated(self, top):
+        """indices of the lines drawn again above line `top` (guide.asm RepeatHeading)"""
+        if not self.repeat or self.lines[top][0] == "head":
+            return []
+        h = max(k for k in range(top) if self.lines[k][0] == "head")
+        return [h] + ([h + 1] if h + 1 < top and self.lines[h + 1][0] == "note" else [])
+
+    def screen(self, top):
+        """indices of the lines on the screen at position `top`"""
+        return (self.repeated(top) + list(range(top, len(self.lines))))[:BODY_LINES]
+
+    def key(self):
+        return self.title, tuple(self.lines), self.repeat, self.caught
+
+
+def glyphs(raw):
+    """the two-byte letters of a text"""
+    out, k = set(), 0
+    while k < len(raw):
+        if 1 <= raw[k] <= 0x0B:
+            out.add(raw[k] << 8 | raw[k + 1])
+            k += 1
+        k += 1
     return out
 
 
-# 마을 소개(사용자 지시 2026-11-24): 지금 맵의 지역(랜드마크)에 있는 쓸모 있는 NPC(kr_guide_data.town_npcs) — 사람마다 두 줄(무엇 / 자리),
-# 한 화면 세 사람. 이름은 이 ROM의 표(종 mon_names·도구 item_names), 관장·사천왕은 한국어판 이름(공략 다음 목표와 같은 표기)
-TOWN_PER_SCREEN = 3
+def check_glyphs(name, page, extra):
+    """every screen of the list fits the glyph cache; extra: {line kind: letters the code adds}. Returns the largest count"""
+    worst = 0
+    for top in range(page.positions):
+        seen = glyphs(page.title) | extra["help"]
+        for k in page.screen(top):
+            seen |= glyphs(page.lines[k][1]) | extra.get(page.lines[k][0], set())
+        worst = max(worst, len(seen))
+    assert worst <= GLYPHS, f"{name}: {worst} letters on one screen"
+    return worst
+
+
+def wild_list(sections, place, names, enc, single):
+    """이 맵 출현 of one map; every species keeps its full probability candidates."""
+    asc = lambda t: bytes(single[c] for c in t)
+    title = place + b"\x7f" + enc("출현")
+    lines = []
+    for label, rows in sections:
+        lines.append(("head", enc(label)))
+        lines += [("note", raw) for raw in method_note(label, enc)]
+        for sp, lo, hi, candidates in rows:
+            assert 1 <= len(candidates) <= 8 and sp in candidates
+            raw = names[sp][0] + b"\x7f" * (6 - names[sp][1]) + asc("Lv" + (f"{lo}" if lo == hi else f"{lo}-{hi}"))
+            lines.append(("mon", raw, sp, candidates))
+    if not lines:
+        lines = [("text", enc(t)) for t in ("이 맵에는 야생 포켓몬이", "나오지 않는다.")]
+    return GuideList(title, lines, repeat=bool(sections))
+
+
+# 마을 소개(사용자 지시 2026-11-24): 지금 맵의 지역(랜드마크)에 있는 쓸모 있는 NPC(kr_guide_data.town_npcs) — 사람마다 두 줄(무엇 / 자리).
+# 이름은 이 ROM의 표(종 mon_names·도구 item_names), 관장·사천왕은 한국어판 이름(공략 다음 목표와 같은 표기)
 TOWN_TRAINERS = {"FALKNER": "비상", "BUGSY": "호일", "WHITNEY": "꼭두", "MORTY": "유빈", "CHUCK": "사도", "JASMINE": "규리",
                  "PRYCE": "류옹", "CLAIR": "이향", "BROCK": "웅", "MISTY": "이슬", "LT_SURGE": "마티스", "ERIKA": "민화",
                  "JANINE": "도희", "SABRINA": "초련", "BLAINE": "강연", "BLUE": "그린", "WILL": "일목", "KOGA": "독수",
@@ -630,19 +508,18 @@ def item_names(d):
     return out
 
 
-def town_pages(f, names, enc, single):
-    """{landmark: [(title, body, marks)]}"""
+def town_rows(f, names, enc, single):
+    """Build each landmark's ordered (line kind, description, location) rows."""
     sid = {s: i + 1 for i, s in enumerate(f.species)}
     items = item_names(f.d)
     sp = lambda s: names[sid[s]][0]
     asc = lambda t: bytes(single[c] for c in t)
     by_lm = {}
     for item, name, m, where in f.keys:          # 필수 도구 first
-        what = enc("필수 ") + (enc(name) if name else items[f.C[item]])
+        what = enc("필수: ") + (enc(name) if name else items[f.C[item]])
         if item in D.KEY_MOVES:
             what += b"\x7f" + enc(D.KEY_MOVES[item])
-        assert width(what) <= WILD_COLS and width(enc("  " + where)) <= WILD_COLS, (item, name)
-        by_lm.setdefault(f.landmark_of[f.maps[m][:2]], []).append((what, enc("  " + where)))
+        by_lm.setdefault(f.landmark_of[f.maps[m][:2]], []).append(("head", what, enc("  " + where)))
     key_names = {item for item, *_ in f.keys}
     for r in f.towns:
         if r["kind"] == "item" and r["a"] in key_names:
@@ -651,6 +528,8 @@ def town_pages(f, names, enc, single):
             continue
         g, n, _, _ = f.maps[r["map"]]
         k, a, b = r["kind"], r["a"], r["b"]
+        if r["map"] == "GoldenrodGameCorner" and a == X.PRIZES[f.version]:
+            continue
         if k in ("leader", "elite", "champion"):
             if a not in TOWN_TRAINERS:      # a gym trainer fought by script (not the leader)
                 continue
@@ -664,129 +543,171 @@ def town_pages(f, names, enc, single):
         else:
             what = enc(TOWN_LABEL[k])
         where = enc("  " + (r["where"] or "이 근처"))
-        assert width(what) <= WILD_COLS and width(where) <= WILD_COLS, r
-        by_lm.setdefault(f.landmark_of[(g, n)], []).append((what, where))
+        by_lm.setdefault(f.landmark_of[(g, n)], []).append(("text", what, where))
+    return {lm: list(dict.fromkeys(rows)) for lm, rows in by_lm.items()}
+
+
+def town_list(f, lm, rows, enc):
+    lines = [x for kind, what, where in rows for x in ((kind, what), ("note", where))]
+    return GuideList(f.place[lm] + b"\x7f" + enc("소개"), lines or [("text", enc(t)) for t in ("이곳에는 소개할", "사람이 없다.")])
+
+
+def goal_lists(enc, asc):
+    """a list per goal, then the 'all done' one"""
+    tail = [("head", enc("지금까지")), ("progress", enc(" 배지   ") + asc("/16") + enc(" · 도감"))]
+    return [GuideList(enc("다음 목표"), [("head", enc(head))] + [("text", enc(" " + t)) for t in text.split("\n")] + tail)
+            for head, text in [(h, t) for _, h, t in GOALS] + [GOAL_DONE]]
+
+
+def legend_places(f, enc):
+    """{species id: [note lines]} — where a fixed legend is; '엔딩 후' for the places beyond the Elite Four (관동·은빛 산)"""
+    sid = {s: i + 1 for i, s in enumerate(f.species)}
     out = {}
-    for lm, rows in by_lm.items():
-        rows = list(dict.fromkeys(rows))
-        screens = [rows[i:i + TOWN_PER_SCREEN] for i in range(0, len(rows), TOWN_PER_SCREEN)]
-        pages = []
-        for k, cur in enumerate(screens):
-            num = asc(f"{k + 1}/{len(screens)}")
-            title = f.place[lm] + b"\x7f" + enc("소개")
-            title = title + b"\x7f" * (WILD_COLS - 1 - width(title) - width(num)) + num
-            body = bytes([NEXT]).join(x for w in cur for x in w)
-            pages.append((title, body, b"\x00"))
-        out[lm] = pages
+    for sp, mname, _ in f.legends:
+        lm = f.landmark_of[f.maps[mname][:2]]
+        place = enc("  ") + f.place[lm] + (enc(" " + LEGEND_PLACE_SUFFIX[sp]) if sp in LEGEND_PLACE_SUFFIX else b"")
+        if lm >= f.C["LANDMARK_PALLET_TOWN"] or lm == f.C["LANDMARK_SILVER_CAVE"]:
+            place += enc(" 엔딩 후")
+        out[sid[sp]] = [("note", place)] + [("note", enc("  " + note)) for note in LEGEND_NOTES.get((f.version, sp), ())]
     return out
 
 
-def build_wild(f, names, enc, banks):
-    """WildIndex (guide bank: db group, number, BANK / dw page list) and wild_data.inc (page lists and strings packed into the
-    given empty banks); maps with identical pages (cave floors with the same table) share one block"""
+def legend_list(f, names, enc, asc):
+    sid = {s: i + 1 for i, s in enumerate(f.species)}
+    levels, places = D.legend_levels(f.repo, f.legends, f.version), legend_places(f, enc)
+    lines = []
+    for sp, _, flag in f.legends:
+        lines.append(("legend", names[sid[sp]][0] + b"\x7f" + asc(f"Lv{levels[sp]}"), *f.flag("event", flag), sid[sp]))
+        lines += places[sid[sp]]
+    for k, sp in enumerate(D.ROAMERS):
+        struct = f.ram["wRoamMon1MapGroup"] - 2 + ROAM_STRUCT * k
+        lines.append(("legend", names[sid[sp]][0] + b"\x7f" + asc("Lv40"), struct, 0, sid[sp]))   # InitRoamMons: 40; mask 0 = never '사라짐' here
+        lines.append(("roam", enc("  배회"), struct, sid[sp]))
+    return GuideList(enc("전설·환상 잡음"), lines, caught=True)
+
+
+def pack_guide_lists(blocks, banks):
+    """rgbasm source of the lists [(label, GuideList)]: a list and everything it points at in one bank, equal lines and candidate
+    lists once per bank -> (text, used banks)"""
+    out, used_banks, used, known = [], [], 0x4000, {}
+    for label, page in blocks:
+        def records():
+            """[(key, bytes with b'' where the candidates' address goes, candidates)]"""
+            rows = [(None, page.title + b"\x50", None)]
+            for line in page.lines:
+                kind, raw = line[0], line[1] + b"\x50"
+                head = bytes([GuideList.KINDS[kind]])
+                if kind in ("mon", "place"):
+                    rows.append((head + bytes([line[2]]), raw, bytes([len(line[3]), *line[3]])))
+                elif kind in ("legend", "roam"):
+                    rows.append((None, head + bytes([line[2] & 0xFF, line[2] >> 8, *line[3:]]) + raw, None))
+                else:
+                    rows.append((None, head + raw, None))
+            return rows
+        rows = records()
+
+        def size():
+            new = {}
+            for r in rows:
+                if r not in known:
+                    new[r] = len(r[1]) + (0 if r[2] is None else len(r[0]) + 2)
+                if r[2] is not None and r[2] not in known:
+                    new[r[2]] = len(r[2])
+            return 5 + 2 * len(page.lines) + sum(new.values())
+        if used + size() > 0x4000:
+            assert len(used_banks) < len(banks), "공략 자료: not enough empty banks"
+            used_banks.append(banks[len(used_banks)])
+            out.append(f'SECTION "KRWild{len(used_banks)}", ROMX[$4000], BANK[${used_banks[-1]:02X}]')
+            used, known = 0, {}
+        assert size() <= 0x4000, f"{label}: list exceeds a bank"
+        used += size()
+        refs, new = [], []
+        for r in rows:
+            if r[2] is not None and r[2] not in known:
+                known[r[2]] = f"KRCand{len(used_banks)}_{len(known)}"
+                new.append(f"{known[r[2]]}:\n{db(r[2])}")
+            if r not in known:
+                known[r] = f"KRLine{len(used_banks)}_{len(known)}"
+                new.append(f"{known[r]}:\n" + (db(r[1]) if r[2] is None else f"{db(r[0])}\n\tdw {known[r[2]]}\n{db(r[1])}"))
+            refs.append(known[r])
+        out.append(f"{label}:\n\tdb {page.repeat | page.caught << 1}, {page.positions}, {len(page.lines)}")
+        out.extend("\tdw " + ", ".join(refs[k:k + 12]) for k in range(0, len(refs), 12))
+        out.extend(new)
+    return "\n".join(out) + "\n", used_banks
+
+
+def map_sections(f, trim):
+    """{(group, number): wild_sections} of the maps with wild Pokémon"""
+    env, name_of = map_environments(f.repo), {(g, n): m for m, (g, n, _, _) in f.maps.items()}
+    fish, ftimes = fish_rods(f.repo)
+    maps = dict.fromkeys([(g, n) for g, n, *_ in f.grass_lv] + [(g, n) for g, n, _ in f.water_lv])
+    return {(g, n): wild_sections(f, g, n, env.get(name_of.get((g, n)), ""), fish, ftimes, trim) for g, n in maps}
+
+
+def guide_pages(f, enc):
+    """everything the guide shows -> dict(wild={map: GuideList}, town={landmark: GuideList}, goal=[…], legend, dex={species: GuideList},
+    dex_rows={species: raw}, dex_all) — the build packs these and the emulator tests compare the screens with them"""
     import kr_charset
     single = kr_charset.single_bytes(HERE.parent)
+    asc = lambda t: bytes(single[c] for c in t)
+    names, items = mon_names(f.d), item_names(f.d)
     check_method_places(f, enc)
-    env = map_environments(f.repo)
     name_of = {(g, n): m for m, (g, n, _, _) in f.maps.items()}
-    fish, ftimes = fish_rods(f.repo)
-    maps = list(dict.fromkeys([(g, n) for g, n, *_ in f.grass_lv] + [(g, n) for g, n, _ in f.water_lv]))
-    blocks, label_of, index = [], {}, ["WildIndex:"]
-    trim_log = []                                # per map: pages with the full lists -> pages written (wild_sections trim)
-    for g, n in maps:
-        args = (f, g, n, env.get(name_of.get((g, n)), ""), fish, ftimes)
-        full, sections = wild_sections(*args, trim=False), wild_sections(*args)
+    assert len(name_of) == len(f.maps), "duplicate map id in guide index"
+    full, trimmed = map_sections(f, False), map_sections(f, True)
+    for m, sections in trimmed.items():
         # trimming may move a species to an earlier section but never lose one, and never invent a line
-        assert {r[0] for _, rows in full for r in rows} == {r[0] for _, rows in sections for r in rows}, (g, n)
-        assert all(r in [x for _, rs in full for x in rs] for _, rows in sections for r in rows), (g, n)
-        place = f.place[f.landmark_of[(g, n)]]
-        pages = wild_pages(sections, place, names, enc, single)
-        trim_log.append((g, n, name_of.get((g, n), "?"), len(wild_pages(full, place, names, enc, single)), len(pages)))
-        key = tuple(pages)
-        if key not in label_of:
-            label_of[key] = f"WildPages{len(label_of)}"
-            blocks.append((label_of[key], pages))
-        index.append(f"\tdb ${g:02X}, ${n:02X}, BANK({label_of[key]})\n\tdw {label_of[key]}")
-    index.append("\tdb $FF")
-    # 마을 소개: every map of a landmark that has people points at that landmark's pages (same record shape as WildIndex)
-    towns = town_pages(f, names, enc, single)
-    for lm, pages in towns.items():
-        blocks.append((f"TownPages{lm}", pages))
-    index.append("TownIndex:")
-    for g, n, lm, _ in sorted(f.maps.values()):
-        lm = f.C[lm]
-        if lm in towns:
-            index.append(f"\tdb ${g:02X}, ${n:02X}, BANK(TownPages{lm})\n\tdw TownPages{lm}")
-    index.append("\tdb $FF")
-    out, bank_i, used = [], 0, 0x4000
-    for lb, pages in blocks:
-        size = 1 + 6 * len(pages) + sum(len(t) + len(b) + 2 + len(m) for t, b, m in pages)
-        if used + size > 0x4000:
-            assert bank_i < len(banks), "이 맵 출현: not enough empty banks"
-            out.append(f'SECTION "KRWild{bank_i}", ROMX[$4000], BANK[${banks[bank_i]:02X}]')
-            bank_i += 1
-            used = 0
-        used += size
-        out.append(f"{lb}:\n\tdb {len(pages)}")
-        for k in range(len(pages)):
-            out.append(f"\tdw {lb}_t{k}, {lb}_b{k}, {lb}_m{k}")
-        for k, (t, b, m) in enumerate(pages):
-            out += [f"{lb}_t{k}:\n{db(t + bytes([0x50]))}", f"{lb}_b{k}:\n{db(b + bytes([0x50]))}", f"{lb}_m{k}:\n{db(m)}"]
-    return "\n".join(index), "\n".join(out) + "\n", banks[:bank_i], (len(maps), sum(len(p) for _, p in blocks), trim_log)
+        assert {r[0] for _, rows in full[m] for r in rows} == {r[0] for _, rows in sections for r in rows}, m
+        assert all(r in [x for _, rs in full[m] for x in rs] for _, rows in sections for r in rows), m
+    wild = {(g, n): wild_list(trimmed.get((g, n), ()), f.place[f.landmark_of[(g, n)]], names, enc, single) for g, n in name_of}
+    rows = town_rows(f, names, enc, single)
+    town = {lm: town_list(f, lm, rows.get(lm, ()), enc) for lm in sorted(set(f.landmark_of.values()))}
+    places, details = X.build(f, names, enc, asc, items, f.version, full, name_of, lambda label: method_note(label, enc), legend_places(f, enc))
+    number = lambda sp: asc(f"No.{sp:03}") + b"\x7f"
+    return dict(wild=wild, town=town, goal=goal_lists(enc, asc), legend=legend_list(f, names, enc, asc),
+                dex={sp: GuideList(number(sp) + names[sp][0], details[sp]) for sp in details},
+                dex_rows={sp: number(sp) + names[sp][0] + b"\x7f" * (6 - names[sp][1]) + places[sp] for sp in places},
+                dex_all=GuideList(enc("도감 안내 못 잡음"), [("text", enc("모두 잡았다!"))]))
+
+
+HELP = {"TxtHelpScroll": "위아래 키: 움직이기 A·B: 닫기", "TxtHelpClose": "A·B: 닫기", "TxtHelpDex": "A: 보기 B: 닫기"}
 
 
 def build_data(f, enc, wild_banks):
-    names = mon_names(f.d)
-    strings, label_of = [], {}
+    pages = guide_pages(f, enc)
+    blocks, label_of = [], {}
 
-    def label(blob, tail=b""):
-        """string (+ bytes after its end mark: the species of a marked list)"""
-        key = blob + bytes([0x50]) + tail
-        if key not in label_of:
-            label_of[key] = f"GuideStr{len(label_of)}"
-            strings.append(f"{label_of[key]}:\n{db(key)}")
-        return label_of[key]
-    lines = []
-    # 전설과 환상
-    sid = {s: i + 1 for i, s in enumerate(f.species)}
-    lines.append("LegendTable:")
-    silver = b"SLV" in f.en[0x134:0x144]
-    for sp, mname, flag in f.legends:
-        g, n, _, _ = f.maps[mname]
-        text = names[sid[sp]][0] + b"\x7f" + f.place[f.landmark_of[(g, n)]]
-        check_lines(sp, text, 1, DONE_COL - 3)
-        addr, mask = f.flag("event", flag)
-        lines.append(f"\tdb 0\n\tdw {label(text)}, ${addr:04X}\n\tdb ${mask:02X}")
-        for note in LEGEND_NOTES.get(("SILVER" if silver else "GOLD", sp), ()):   # kind 2: a text-only line under it
-            raw = enc("  " + note)
-            check_lines(f"{sp} note", raw, 1)
-            lines.append(f"\tdb 2\n\tdw {label(raw)}, 0\n\tdb 0")
-    for k, sp in enumerate(D.ROAMERS):
-        struct = f.ram["wRoamMon1MapGroup"] - 2 + ROAM_STRUCT * k
-        lines.append(f"\tdb 1\n\tdw {label(names[sid[sp]][0])}, ${struct:04X}\n\tdb 0")
-    lines.append("\tdb $FF")
-    # where a roaming beast is now: the place name of every map with grass (roaming maps are routes with grass). The page used
-    # to read the name out of the WildIndex record, whose shape changed with the table screen — garbage on the screen while a
-    # beast was roaming (user report 2026-12-07)
-    lines.append("RoamPlaces:")
-    for g, n in sorted({(g, n) for g, n, *_ in f.grass_lv}):
-        lines.append(f"\tdb ${g:02X}, ${n:02X}, 0\n\tdw {label(f.place[f.landmark_of[(g, n)]])}")
-    lines.append("\tdb $FF")
-    # 다음 목표
+    def add(page):
+        """label of the list; equal lists (cave floors with the same table, maps without wild Pokémon) share one"""
+        if page.key() not in label_of:
+            label_of[page.key()] = f"GuideList{len(label_of)}"
+            blocks.append((label_of[page.key()], page))
+        return label_of[page.key()]
+    ref = lambda page: f"\tdb BANK({add(page)})\n\tdw {add(page)}"
+    at = lambda g, n, page: f"\tdb ${g:02X}, ${n:02X}, BANK({add(page)})\n\tdw {add(page)}"
+    lines = ["WildIndex:"] + [at(g, n, page) for (g, n), page in sorted(pages["wild"].items())] + ["\tdb $FF"]
+    lines += ["TownIndex:"] + [at(g, n, pages["town"][lm]) for (g, n), lm in sorted(f.landmark_of.items())] + ["\tdb $FF"]
+    lines += ["LegendList:", ref(pages["legend"]), "DexAllList:", ref(pages["dex_all"])]
+    legends = [line[4] for line in pages["legend"].lines if line[0] == "legend"]
+    lines.append("LegendSpecies:\n" + db(bytes(legends + [0])))
     lines.append("GoalTable:")
-    for (kind, name), text in GOALS:
-        raw = enc(text)
-        check_lines(name, raw, GOAL_LINES)
+    for ((kind, name), _, _), page in zip(GOALS, pages["goal"]):
         addr, mask = f.flag(kind, name)
-        lines.append(f"\tdw ${addr:04X}\n\tdb ${mask:02X}\n\tdw {label(raw)}")
-    check_lines("GOAL_DONE", enc(GOAL_DONE), GOAL_LINES)
-    lines.append(f"\tdw 0, {label(enc(GOAL_DONE))}")
-    # 도감 안내
-    dex = dex_strings(f, names, enc)
-    lines.append("DexStrings:\n" + "\n".join(f"\tdw {label(dex[sp])}" for sp in range(1, 252)))
+        lines.append(f"\tdw ${addr:04X}\n\tdb ${mask:02X}\n{ref(page)}")
+    lines.append(f"\tdw 0\n{ref(pages['goal'][-1])}")
+    lines.append("DexIndex:")
+    lines += [ref(pages["dex"][sp]) for sp in range(1, 252)]
+    # where a roaming beast is now: the place name of every map with grass (roaming maps are routes with grass)
+    lines.append("RoamPlaces:")
+    roam_maps = sorted({(g, n) for g, n, *_ in f.grass_lv})
+    roam_lm = sorted({f.landmark_of[m] for m in roam_maps})
+    lines += [f"\tdb ${g:02X}, ${n:02X}, 0\n\tdw RoamPlace{f.landmark_of[(g, n)]}" for g, n in roam_maps] + ["\tdb $FF"]
+    lines += [f"RoamPlace{lm}:\n{db(f.place[lm] + bytes([0x50]))}" for lm in roam_lm]
+    for lm in roam_lm:
+        check_width("roam place", f.place[lm], COLS - 9)
     texts = {
         "TxtGuideTitle": "공략",
-        "TxtMenuItems": "이 맵 출현\n전설과 환상\n다음 목표\n도감 안내\n마을 소개\n시간·요일",
+        "TxtMenuItems": "이 맵 출현\n전설·환상\n다음 목표\n도감 안내\n마을 소개\n시간·요일",
         "TxtTimeTitle": "시간·요일",
         "TxtTimeNow": "지금",
         "TxtTimeItems": "아침으로 (7시)\n낮으로 (12시)\n밤으로 (22시)\n요일 바꾸기 (다음 날)",
@@ -797,34 +718,65 @@ def build_data(f, enc, wild_banks):
         "TxtDay4": "목요일",
         "TxtDay5": "금요일",
         "TxtDay6": "토요일",
-
-        "TxtTownTitle": "마을 소개",
-        "TxtNoTown": "이곳에는 소개할\n사람이 없다",
-        "TxtWildTitle": "이 맵 출현",
-        "TxtNoWild": "야생 포켓몬이 없다",
-        "TxtLegendTitle": "전설과 환상",
-        "TxtDone": "끝",
-        "TxtNotYet": "불탄 탑 사건 뒤",
-        "TxtGoalTitle": "다음 목표",
-        "TxtDexTitle": "도감 안내 (못 잡은 종)",
-        "TxtDexAll": "모두 잡았다!",
+        **HELP,
+        "TxtPercent": "%",
+        "TxtDexTitle": "도감 안내 못 잡음",
+        "TxtGone": "사라짐",
+        "TxtGoneRoam": " 사라짐",
+        "TxtNotYet": " 불탄 탑 사건 뒤",
+        "TxtRoaming": " 배회",
+        "TxtRoamNow": " 배회: 지금",
     }
+    # letters on one screen: what the code adds to the lists' own text
+    extra = {"help": glyphs(enc(HELP["TxtHelpScroll"])), "mon": glyphs(enc("%")), "place": glyphs(enc("%")), "legend": glyphs(enc("사라짐"))}
+    worst = {}
+    for label, page in blocks:
+        n = check_glyphs(label, page, extra)
+        kind = "roam" if page is pages["legend"] else "list"
+        worst[kind] = max(worst.get(kind, 0), n)
+    rows = pages["dex_rows"]
+    for sp, raw in rows.items():
+        check_width(f"dex row {sp}", raw, COLS - 1)
+    base = glyphs(enc("도감 안내 못 잡음")) | glyphs(enc(HELP["TxtHelpDex"]))
+    worst["dex rows"] = max(len(base.union(*(glyphs(rows[sp + k]) for k in range(BODY_LINES)))) for sp in range(1, 252 - BODY_LINES + 1))
     released = f.flag("event", "EVENT_RELEASED_THE_BEASTS")
-    out = ["DEF NUM_PAGES EQU 6", f"DEF RELEASED_ADDR EQU ${released[0]:04X}", f"DEF RELEASED_MASK EQU ${released[1]:02X}"]
+    out = ["DEF NUM_PAGES EQU 6", f"DEF NUM_LEGENDS EQU {len(legends)}",
+           f"DEF RELEASED_ADDR EQU ${released[0]:04X}", f"DEF RELEASED_MASK EQU ${released[1]:02X}"]
     out += [f"{k}:\n{db(enc(v) + bytes([0x50]))}" for k, v in texts.items()]
-    wild_index, wild_data, used_banks, counts = build_wild(f, names, enc, wild_banks)
-    out += [wild_index] + lines + strings
-    dex_where = {sp: dex[sp] for sp in range(1, 252)}
-    return "\n".join(out) + "\n", wild_data, used_banks, counts, dex_where
+    data, used_banks = pack_guide_lists(blocks, wild_banks[1:])
+    data += (f'SECTION "KRDexRows", ROMX[$4000], BANK[${wild_banks[0]:02X}]\nDexRows:\n'
+             + "\n".join(f"\tdw DexRow{sp}" for sp in rows) + "\n"
+             + "\n".join(f"DexRow{sp}:\n{db(raw + bytes([0x50]))}" for sp, raw in rows.items()) + "\n")
+    return "\n".join(out + lines) + "\n", data, wild_banks[:1] + used_banks, pages, worst
+
+
+def check_font_reload(d, close):
+    # CloseSubmenu calls ReloadTilesetAndPalettes, whose two font wrappers reload
+    # the standard and extra font tiles before restoring the field. Check the
+    # Korean call sequence too; the English source alone is not evidence for it.
+    assert d[close + 3] == 0xCD, "CloseSubmenu: missing tileset reload"
+    reload = d[close + 4] | d[close + 5] << 8
+    assert d[reload + 12] == d[reload + 15] == 0xCD, "font reload calls missing"
+    fonts = [d[reload + offset + 1] | d[reload + offset + 2] << 8 for offset in (12, 15)]
+    for addr in fonts:
+        assert bytes(d[addr:addr + 3]) == b"\x3e\x3e\x21" and bytes(d[addr + 5:addr + 7]) == b"\xcf\xc9", "font reload wrapper changed"
 
 
 def patch_guide(r, wild_start, en_rom, en_sym, repo):
+    import kr_charset
     d = r.d
     syms, spots = find_symbols(d)
+    check_font_reload(d, syms["CloseSubmenu"])
     enc = charmap(d)
     facts = Facts(d, wild_start, en_rom, en_sym, repo)
+    levels = D.legend_levels(facts.repo, facts.legends, facts.version)
+    r.log.append("guide: legend levels " + ", ".join(f"{sp}={levels[sp]}" for sp in LEGEND_ORDER))
     for k in ("wMapGroup", "wTimeOfDay"):
         assert facts.ram[k] == syms[k], f"{k}: {facts.ram[k]:04X} != {syms[k]:04X}"
+    assert syms["wStringBuffer2"] - facts.ram["wStringBuffer1"] >= 19, "guide scratch: wStringBuffer1"
+    font = kr_charset.FONT + 16 * PERCENT_CODE
+    assert not any(d[font:font + 16]), "font: the code for % is not empty"
+    d[font:font + 16] = PERCENT_GLYPH
     free4 = 0x14000
     while d[free4 - 1] == 0:
         free4 -= 1
@@ -835,7 +787,7 @@ def patch_guide(r, wild_start, en_rom, en_sym, repo):
     items = spots["items"]
     orig = [d[items + k] | d[items + k + 1] << 8 for k in range(0, 54, 2)]
     inc = [f"DEF {k} EQU ${v:04X}" for k, v in syms.items()]
-    inc += [f"DEF {k} EQU ${facts.ram[k]:04X}" for k in ("wStringBuffer1", "wPokedexCaught")]
+    inc += [f"DEF {k} EQU ${facts.ram[k]:04X}" for k in ("wStringBuffer1", "wPokedexCaught", "wJohtoBadges", "wKantoBadges")]
     inc += [f"DEF FarCall EQU $08", f"DEF SCGB_DIPLOMA EQU {SCGB_DIPLOMA}", f"DEF GUIDE_BANK EQU ${GUIDE_BANK:02X}",
             f"DEF BANK4_FREE EQU ${0x4000 + free4 - 0x10000:04X}",
             "MACRO ORIGINAL_START_MENU_ITEMS", "\tdw " + ", ".join(f"${v:04X}" for v in orig), "ENDM",
@@ -848,13 +800,13 @@ def patch_guide(r, wild_start, en_rom, en_sym, repo):
     home_free = 0x150 + home.start() + 2
     getfar = _one(d, "GetFarByte", "ea ?? ?? f0 ?? f5 fa ?? ?? d7 7e ea ?? ?? f1 d7 fa ?? ?? c9")
     inc += [f"DEF GetFarByte EQU ${getfar:04X}", f"DEF hROMBank EQU $FF{d[getfar + 4]:02X}", f"DEF HOME_FREE EQU ${home_free:04X}"]
-    data, wild_data, used_banks, (nmaps, npages, trim_log), dex = build_data(facts, enc, wild_banks)
-    r.log.append(f"guide: 이 맵 출현 trim: {sum(a for *_, a, b in trim_log)} -> {sum(b for *_, a, b in trim_log)} pages over {len(trim_log)} maps")
-    r.log += [f"guide: 이 맵 출현 trim {g}:{n} {m}: {a} -> {b}" for g, n, m, a, b in trim_log]
-    import kr_charset
-    dec = kr_charset.decoder({**kr_charset.hangul(), **kr_charset.SYMBOLS}, kr_charset.single_bytes(HERE.parent))
-    end = bytes([0x50])
-    r.log += [f"guide dex {sp:3}: " + dec(raw + end)[0].replace("　", " ") for sp, raw in dex.items()]
+    data, wild_data, used_banks, pages, worst = build_data(facts, enc, wild_banks)
+    r.log.append(f"guide: {len(facts.maps)} maps in each guide index ({10 * len(facts.maps) + 2} bytes total)")
+    r.log.append(f"guide: letters on one screen (at most {GLYPHS}): " + ", ".join(f"{k} {v}" for k, v in worst.items()))
+    dec = kr_charset.decoder({**kr_charset.hangul(), **kr_charset.SYMBOLS, "%": PERCENT_CODE}, kr_charset.single_bytes(HERE.parent))
+    text = lambda raw: dec(raw + b"\x50")[0].replace("　", " ")
+    r.log += [f"guide {text(p.title)}: " + " / ".join(text(line[1]) for line in p.lines)
+              for p in [pages["legend"], *pages["goal"], *pages["town"].values(), *pages["dex"].values()]]
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "kr_syms.inc").write_text("\n".join(inc) + "\n", encoding="utf-8")
@@ -873,6 +825,7 @@ def patch_guide(r, wild_start, en_rom, en_sym, repo):
     assert all(x == 0 for x in d[free4:free4 + len(b4)])
     d[free4:free4 + len(b4)] = b4
     code = out[gb:gb + 0x4000].rstrip(b"\x00")
+    r.log.append(f"guide: bank {GUIDE_BANK:02X} remaining {0x4000 - len(code)} bytes")
     d[gb:gb + len(code)] = code
     hb = out[home_free:0x4000].rstrip(b"\x00")
     assert not any(d[home_free:home_free + len(hb)])
@@ -880,7 +833,7 @@ def patch_guide(r, wild_start, en_rom, en_sym, repo):
     for b in used_banks:
         blk = out[b * 0x4000:(b + 1) * 0x4000].rstrip(b"\x00")
         d[b * 0x4000:b * 0x4000 + len(blk)] = blk
-    r.log.append(f"guide: 이 맵 출현 {nmaps} maps, {npages} pages in banks {', '.join(f'{b:02X}' for b in used_banks)}, "
+    r.log.append(f"guide: lists in banks {', '.join(f'{b:02X}' for b in used_banks)}, "
                  f"FarPlaceString 00:{home_free:04X} ({len(hb)} bytes)")
     r.log.append(f"guide: bank 04:{0x4000 + free4 - 0x10000:04X} {len(b4)} bytes (items + hooks), bank {GUIDE_BANK:02X} {len(code)} bytes "
                  f"— " + ", ".join(f"{k} {v:04X}" for k, v in {**syms, **facts.ram}.items()))
@@ -888,3 +841,28 @@ def patch_guide(r, wild_start, en_rom, en_sym, repo):
     r.put("guide: START menu item table", spots["items_ref"], d[spots["items_ref"]:spots["items_ref"] + 2], lo_hi(sym["GuideMenuItems"]))
     r.put("guide: after 가방", spots["pack_site"], [0x3E, 0x02, 0xCD, *lo_hi(syms["AppendMenuList"])], [0xCD, *lo_hi(sym["GuidePackHook"])])
     r.put("guide: 닫다 only below 8 items", spots["exit_site"], [0x3E, 0x06, 0xCD, *lo_hi(syms["AppendMenuList"])], [0xCD, *lo_hi(sym["GuideExitHook"])])
+
+
+def main():
+    """Build both guide ROMs in a separate directory through the normal patch pipeline."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.parse_args()
+    repo = HERE.parent
+    output = repo / ".build" / "guide3"
+    output.mkdir(parents=True, exist_ok=True)
+    for version, base in (("gold", "baserom_kr.gbc"), ("silver", "baserom_kr_silver.gbc")):
+        stem = "poke" + version
+        cmd = [sys.executable, "-X", "utf8", str(HERE / "kr_patch.py"),
+               "--base", str(repo / ".build" / "kr" / base),
+               "--out", str(output / f"{version}.gbc"),
+               "--en-rom", str(repo / f"{stem}.gbc"),
+               "--en-sym", str(repo / f"{stem}.sym"),
+               "--repo", str(repo), "--log", str(output / f"{version}.log")]
+        subprocess.run(cmd, check=True, cwd=repo)
+
+
+if __name__ == "__main__":
+    main()

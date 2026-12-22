@@ -4,19 +4,34 @@
 ; - bank 4 (free tail): a 10-entry copy of the START menu item table (+ '공략' as item 9), the item's
 ;   function (FadeToMenu -> farcall GuideMain -> CloseSubmenu, like the trainer card) and two list hooks:
 ;   '공략' right after '가방', and '닫다' only while the menu has fewer than 8 items (8 fill the screen).
-; - GUIDE_BANK: GuideMain — a full-screen list (이 맵 출현 / 전설과 환상 / 다음 목표 / 도감 안내) drawn
-;   like the options screen (Textbox + PlaceString, hBGMapMode 1), A opens a page, B goes back.
-;   Korean glyphs are 8x16: PlaceString at tile row r draws rows r-1 and r, so text goes on rows 2, 5, 7, ... 15;
-;   line break inside a string = $59 (kr_guide.py NEXT).
-; - Pages with more than one screen (전설과 환상, 도감 안내): A / down / right = next screen, up / left = back,
-;   B = back to the list (A on the last screen too).
-; - Scratch RAM while the guide is open: wStringBuffer1 (9 bytes).
+; - GUIDE_BANK: GuideMain — a full-screen list of six pages drawn like the options screen (Textbox + PlaceString), A opens a page,
+;   B goes back. 시간·요일 keeps the same frame.
+; - The five text pages share one screen (same shape as the 3rd-generation guide and Yellow GB): no frame, title on tile row 1,
+;   seven body lines on rows 3, 5 … 15, key help on row 17, 'position/positions' at the right end of the title.
+;   Korean glyphs are 8x16: PlaceString at tile row r draws rows r-1 and r; line break inside a string = $59 (kr_guide.py NEXT).
+; - A page is one line list (kr_guide.py pack_guide_lists, in the WILD banks):
+;     list: db flags, positions, lines / dw title / dw line, line, …
+;     line: db kind, then the kind's data, then its text (see LineKinds)
+;   up / down move one line, left / right one screen without skipping a line, A and B close.
+; - FLAG_REPEAT (이 맵 출현): when the screen starts inside a method, its heading and 받는 곳 line are drawn again on top.
+; - Colours: CGB background palettes 1 (red) and 2 (green) differ from palette 0 only in the text colour; every line writes its
+;   palette into the attribute map (PlaceString only sets bit 3 = VRAM bank of the Hangul tiles). ShowScreen loads SCGB_DIPLOMA
+;   again for the menu, and closing the guide reloads the map's palettes.
+; - Hangul tiles are cached (128 glyphs, VRAM bank 1). BeginScreen first frees the glyphs that are not on the screen, so scrolling
+;   does not replace a glyph that is still shown; kr_guide.py check_glyphs keeps every screen within them.
+; - Scratch RAM while a page is open: wStringBuffer1 + wStringBuffer2 (42 bytes in a row in the Korean ROM, checked by
+;   kr_guide.py). The routines called here (text, joypad, background map, sound) do not use the string buffers.
 
 INCLUDE "kr_syms.inc"
 
 DEF SCREEN_W EQU 20
 MACRO hlcoord
 	ld hl, wTilemap + SCREEN_W * (\2) + (\1)
+ENDM
+
+MACRO dbw
+	db \1
+	dw \2
 ENDM
 
 DEF PAD_A     EQU $01
@@ -29,12 +44,7 @@ DEF CURSOR_TILE EQU $ED     ; '▶' (single-byte charmap)
 DEF BLANK_TILE  EQU $7F
 DEF MENU_ROW    EQU 5
 DEF CURSOR_COL  EQU 2
-DEF LIST_LINES  EQU 6       ; rows 5, 7, ... 15
-DEF DONE_COL    EQU 16
-DEF ROAM_PLACE_COL EQU 6
-DEF WILD_BODY_ROW EQU 4     ; 이 맵 출현: 7 body lines on rows 4, 6, ... 16 (title on row 2)
-DEF MARK_TILE   EQU $60     ; '■' before a caught species (the Emerald guide marks them with a red square)
-DEF NEXT_CHAR   EQU $59     ; kr_guide.py NEXT
+DEF MARK_TILE   EQU $60     ; '■' before a caught species (red, like the 3rd-generation guides)
 DEF NUM_SPECIES EQU 251
 DEF DIGIT_0     EQU $F6     ; '0' (single-byte charmap, '0'..'9' in a row)
 DEF COLON_TILE  EQU $9C     ; ':'
@@ -42,13 +52,43 @@ DEF TIME_ROW    EQU 5       ; 시간·요일: '지금 <요일> <시:분>' on row
 DEF TIME_MENU_ROW EQU 9     ; four choices on rows 9, 11, 13, 15
 DEF TIME_CHOICES  EQU 4
 
-DEF wGuideSkip    EQU wStringBuffer1
-DEF wGuideSpecies EQU wStringBuffer1 + 1
-DEF wGuideLines   EQU wStringBuffer1 + 2
-DEF wGuideEntry   EQU wStringBuffer1 + 3   ; 2 bytes
-DEF wWildCaught   EQU wStringBuffer1 + 5
-DEF wWildUncaught EQU wStringBuffer1 + 6
-DEF wWildRows     EQU wStringBuffer1 + 7
+DEF SLASH_TILE EQU $F3      ; '/'
+DEF POINT_TILE EQU $E8      ; '.'
+DEF TITLE_ROW  EQU 1
+DEF BODY_ROW   EQU 3
+DEF BODY_LINES EQU 7
+DEF HELP_ROW   EQU 17
+DEF PAL_TEXT   EQU 0
+DEF PAL_RED    EQU 1
+DEF PAL_GREEN  EQU 2
+DEF RED_COLOR   EQU 28 | 0 << 5 | 0 << 10
+DEF GREEN_COLOR EQU 0 | 16 << 5 | 0 << 10
+DEF FLAG_REPEAT EQU 0       ; bit numbers of the list's flags
+DEF FLAG_CAUGHT EQU 1       ; '잡음 n/N' after the title
+DEF CAUGHT_COL  EQU 9
+DEF GONE_COL    EQU 17
+DEF ROAM_COL    EQU 9
+DEF KIND_HEAD   EQU 1
+DEF KIND_NOTE   EQU 2
+DEF SFX_MOVE    EQU 8       ; SFX_READ_TEXT_2
+
+DEF gBank     EQU wStringBuffer1
+DEF gList     EQU gBank + 1      ; 2 bytes
+DEF gTop      EQU gBank + 3
+DEF gMax      EQU gBank + 4      ; last top position
+DEF gLines    EQU gBank + 5
+DEF gFlags    EQU gBank + 6
+DEF gRow      EQU gBank + 7      ; tile row being drawn
+DEF gLine     EQU gBank + 8
+DEF gRepeat   EQU gBank + 9      ; lines drawn again on top of this screen
+
+DEF gSpecies  EQU gBank + 12
+DEF gCaught   EQU gBank + 13
+DEF gUncaught EQU gBank + 14
+DEF dCount    EQU gBank + 15     ; 도감 안내: species not caught yet
+DEF dTop      EQU gBank + 16     ; index of the first row
+DEF dRow      EQU gBank + 17     ; cursor row on the screen
+DEF dSkip     EQU gBank + 18
 
 SECTION "KRGuideBank4", ROMX[BANK4_FREE], BANK[4]
 
@@ -94,6 +134,7 @@ GuideMain::
 	ld c, 0
 .redraw
 	push bc
+	call BeginScreen
 	call DrawMenu
 	pop bc
 	push bc
@@ -175,7 +216,6 @@ DrawMenu:
 
 CursorAddr:                            ; c = row index -> hl
 	ld a, c
-RowAddr:                               ; a = line (0-5) -> hl = column 2 of row 5 + 2 a
 	hlcoord CURSOR_COL, MENU_ROW
 	ld de, SCREEN_W * 2
 .next
@@ -201,13 +241,6 @@ ClearCursors:
 	ld a, c
 	and a
 	jr nz, .loop
-	ret
-
-WaitAB:
-	call JoyTextDelay
-	ldh a, [hJoyPressed]
-	and PAD_A | PAD_B
-	jr z, WaitAB
 	ret
 
 OpenPage:                              ; a = page
@@ -360,304 +393,694 @@ TimeHours:
 TimeDays:
 	dw TxtDay0, TxtDay1, TxtDay2, TxtDay3, TxtDay4, TxtDay5, TxtDay6
 
-; hl = draw routine (c = screen, returns carry when there are more screens after it)
-Pager:
-	ld c, 0
-.draw
-	push hl
-	push bc
-	call .call_hl
-	pop bc
-	pop hl
-	ld b, 0
-	jr nc, .last
-	inc b
-.last
-	push hl
-	push bc
-	call WaitBGMap
-	pop bc
-	pop hl
-.key
-	push hl
-	push bc
-	call JoyTextDelay
-	pop bc
-	pop hl
-	ldh a, [hJoyPressed]
-	bit 1, a
-	ret nz
-	bit 0, a
-	jr z, .not_a
-	ld a, b
-	and a
-	ret z                              ; A on the last screen: back
-	jr .next
-.not_a
-	and PAD_DOWN | PAD_RIGHT
-	jr nz, .down
-	ldh a, [hJoyPressed]
-	and PAD_UP | PAD_LEFT
-	jr z, .key
-	ld a, c
-	and a
-	jr z, .key
-	dec c
-	jr .draw
-.down
-	ld a, b
-	and a
-	jr z, .key
-.next
-	inc c
-	jr .draw
-.call_hl
-	jp hl
+; ---- line list pages ----
 
-; 이 맵 출현: the map's table pages (kr_guide.py wild_pages — made at build time, in the WILD banks): FindWild gives the
-; bank and the page list (db pages / per page dw title, body, marks); each screen is drawn with FarPlaceString (bank 0) and the
-; marks blocks contain full candidates and (line, species) rows, ending in 0; draw caught marks and live percentages.
+; 이 맵 출현 / 마을 소개: every map has a record in the index (maps of one landmark share the 마을 소개 list)
 PageWild:
 	ld hl, WildIndex
-	ld de, .texts
-	jr PageIndexed
-.texts
-	dw TxtWildTitle, TxtNoWild
-
-; 마을 소개: the same page lists, found in TownIndex (every map of a landmark with people points at its pages — kr_guide.py town_pages)
+	jr PageOfMap
 PageTown:
 	ld hl, TownIndex
-	ld de, .texts
-	jr PageIndexed
-.texts
-	dw TxtTownTitle, TxtNoTown
-
-PageIndexed:                           ; hl = index (WildIndex / TownIndex), de = (title, no-entry text)
-	push de
+PageOfMap:
 	ld a, [wMapGroup]
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
 	call FindIn
-	pop de
-	jr nc, .found
-	ld a, [de]
-	ld l, a
-	inc de
-	ld a, [de]
-	ld h, a
-	inc de
-	push de
-	ld d, h
-	ld e, l
-	call FrameTitle
-	pop de
-	ld a, [de]
-	ld l, a
-	inc de
-	ld a, [de]
-	ld d, a
-	ld e, l
-	hlcoord 2, 5
-	call PlaceString
-	call WaitBGMap
-	jp WaitAB
-.found                                 ; hl -> db bank / dw page list
+	ret c
+	jr OpenListAt
+
+; 전설·환상
+PageLegends:
+	ld hl, LegendList
+	jr OpenListAt
+
+; 다음 목표: the first goal whose RAM bit (event flag or badge) is not set yet
+PageGoal:
+	ld hl, GoalTable
+.loop
 	ld a, [hli]
-	ld [wGuideSpecies], a              ; bank of this map's pages
+	ld e, a
+	ld a, [hli]
+	ld d, a
+	or e
+	jr z, OpenListAt                   ; end: dw 0, then the 'all done' list
+	ld a, [de]
+	and [hl]
+	inc hl
+	jr z, OpenListAt
+	inc hl
+	inc hl
+	inc hl
+	jr .loop
+
+OpenListAt:                            ; hl -> db bank / dw list
+	ld a, [hli]
+	ld [gBank], a
+	ld a, [hli]
+	ld [gList], a
+	ld a, [hl]
+	ld [gList + 1], a
+	call ListAddr
+	call FarByte
+	ld [gFlags], a
+	call FarByte
+	dec a
+	ld [gMax], a
+	call FarByte
+	ld [gLines], a
+	xor a
+	ld [gTop], a
+	call TextColors
+.draw
+	call DrawList
+.key
+	call ReadKeys
+	ret nz                             ; A or B
+	bit 7, a
+	jr nz, .down
+	bit 6, a
+	jr nz, .up
+	bit 4, a
+	jr nz, .right
+	bit 5, a
+	jr z, .key
+	ld b, BODY_LINES                   ; one screen back; two lines less when headings may be repeated
+	ld a, [gFlags]
+	bit FLAG_REPEAT, a
+	jr z, .back
+	ld b, BODY_LINES - 2
+	jr .back
+.up
+	ld b, 1
+.back
+	ld a, [gTop]
+	and a
+	jr z, .key
+	sub b
+	jr nc, .move
+	xor a
+	jr .move
+.right
+	ld a, [gRepeat]
+	ld b, a
+	ld a, BODY_LINES
+	sub b
+	ld b, a
+	jr .forward
+.down
+	ld b, 1
+.forward
+	ld a, [gMax]
+	ld c, a
+	ld a, [gTop]
+	cp c
+	jr z, .key
+	add b
+	jr c, .last
+	cp c
+	jr c, .move
+.last
+	ld a, c
+.move
+	ld [gTop], a
+	call MoveSound
+	jr .draw
+
+ReadKeys:                              ; -> nz: A or B pressed (a = those bits); z: a = the direction, repeated while held
+	call JoyTextDelay
+	ldh a, [hJoyPressed]
+	and PAD_A | PAD_B
+	ret nz
+	ldh a, [hJoyLast]
+	and PAD_DOWN | PAD_UP | PAD_LEFT | PAD_RIGHT
+	ld b, a
+	xor a                              ; z
+	ld a, b
+	ret
+
+MoveSound:
+	ld de, SFX_MOVE
+	jp PlaySFX
+
+ListAddr:
+	ld a, [gList]
+	ld l, a
+	ld a, [gList + 1]
+	ld h, a
+	ret
+
+FarByte:                               ; a = the byte at [gBank]:hl, hl += 1
+	ld a, [gBank]
+	call GetFarByte
+	inc hl
+	ret
+
+FarWord:                               ; de = the word at [gBank]:hl, hl += 2
+	call FarByte
+	ld e, a
+	call FarByte
+	ld d, a
+	ret
+
+BeginScreen:                           ; blank screen in WRAM (the shown one stays until ShowList)
+	xor a
+	ldh [hBGMapMode], a
+	call FreeOldGlyphs
+	ld hl, wTilemap
+	ld a, BLANK_TILE
+	call .fill
+	ld hl, wAttrmap
+	xor a
+.fill
+	ld b, 18
+.row
+	ld c, SCREEN_W
+.cell
+	ld [hli], a
+	dec c
+	jr nz, .cell
+	dec b
+	jr nz, .row
+	ret
+
+ShowList:                              ; tiles and palettes at once; mode 1 keeps the map updated for the 도감 안내 cursor
+	ld a, 1
+	ldh [hBGMapMode], a
+	jp CopyTilemapAtOnce
+
+TextColors:                            ; palettes 1 and 2 = palette 0 with another text colour
+	ld de, wBGPals1 + 8
+	call .copy
+	ld a, LOW(RED_COLOR)
+	ld [de], a
+	inc de
+	ld a, HIGH(RED_COLOR)
+	ld [de], a
+	inc de
+	call .copy
+	ld a, LOW(GREEN_COLOR)
+	ld [de], a
+	inc de
+	ld a, HIGH(GREEN_COLOR)
+	ld [de], a
+	jp SetDefaultBGPAndOBP
+.copy
+	ld hl, wBGPals1
+	ld b, 6
+.byte
+	ld a, [hli]
+	ld [de], a
+	inc de
+	dec b
+	jr nz, .byte
+	ret
+
+RowHL:                                 ; a = tile row -> hl = its first column (keeps bc)
+	ld hl, wTilemap
+	ld de, SCREEN_W
+.next
+	and a
+	ret z
+	add hl, de
+	dec a
+	jr .next
+
+GRowHL:
+	ld a, [gRow]
+	jr RowHL
+
+RowPalette:                            ; b = palette for the text line on tile row [gRow]
+	ld a, [gRow]
+	dec a
+	call RowHL
+	ld de, wAttrmap - wTilemap
+	add hl, de
+	ld c, SCREEN_W * 2
+	ld a, b
+.cell
+	ld [hli], a
+	dec c
+	jr nz, .cell
+	ret
+
+DrawTitle:                             ; de = title in bank a, green
+	push af
+	push de
+	ld a, TITLE_ROW
+	ld [gRow], a
+	ld b, PAL_GREEN
+	call RowPalette
+	pop de
+	pop af
+	hlcoord 0, TITLE_ROW
+	jp FarPlaceString
+
+DrawPosition:                          ; b / c at the right end of the title
+	hlcoord 19, TITLE_ROW
+	ld a, c
+	call PutNumLeft
+	ld [hl], SLASH_TILE
+	dec hl
+	ld a, b
+; fallthrough
+PutNumLeft:                            ; a = number whose last digit goes to hl; hl = the cell before the first digit (keeps bc)
+	push bc
+.digit
+	ld b, 0
+.tens
+	cp 10
+	jr c, .put
+	sub 10
+	inc b
+	jr .tens
+.put
+	add DIGIT_0
+	ld [hld], a
+	ld a, b
+	and a
+	jr nz, .digit
+	pop bc
+	ret
+
+DrawList:
+	call BeginScreen
+	call ListAddr
+	inc hl
+	inc hl
+	inc hl
+	call FarWord
+	ld a, [gBank]
+	call DrawTitle
+	ld a, [gFlags]
+	bit FLAG_CAUGHT, a
+	call nz, DrawLegendCount
+	ld a, [gMax]
+	and a
+	jr z, .one_screen
+	inc a
+	ld c, a
+	ld a, [gTop]
+	inc a
+	ld b, a
+	call DrawPosition
+	ld de, TxtHelpScroll
+	jr .help
+.one_screen
+	ld de, TxtHelpClose
+.help
+	hlcoord 0, HELP_ROW
+	call PlaceString
+	ld a, BODY_ROW
+	ld [gRow], a
+	call RepeatHeading
+	ld a, [gTop]
+.line
+	ld [gLine], a
+	call DrawLine
+	ld a, [gRow]
+	cp HELP_ROW
+	jr nc, .done
+	ld a, [gLines]
+	ld b, a
+	ld a, [gLine]
+	inc a
+	cp b
+	jr c, .line
+.done
+	jp ShowList
+
+RepeatHeading:                         ; draws the heading (and 받는 곳) of the method that the first line belongs to
+	xor a
+	ld [gRepeat], a
+	ld a, [gFlags]
+	bit FLAG_REPEAT, a
+	ret z
+	ld a, [gTop]
+	ld c, a
+.back
+	push bc
+	ld a, c
+	call LineAddr
+	call FarByte
+	pop bc
+	cp KIND_HEAD
+	jr z, .found
+	dec c                              ; (line 0 of such a list is a heading or the only text)
+	ld a, c
+	inc a
+	jr nz, .back
+	ret
+.found
+	ld a, [gTop]
+	cp c
+	ret z
+	ld a, c
+	push bc
+	call .draw
+	pop bc
+	inc c
+	ld a, [gTop]
+	cp c
+	ret z
+	push bc
+	ld a, c
+	call LineAddr
+	call FarByte
+	pop bc
+	cp KIND_NOTE
+	ret nz
+	ld a, c
+.draw
+	ld [gLine], a
+	ld hl, gRepeat
+	inc [hl]
+	jr DrawLine
+
+LineAddr:                              ; a = line -> hl = its record
+	ld c, a
+	ld b, 0
+	call ListAddr
+	ld de, 5
+	add hl, de
+	add hl, bc
+	add hl, bc
+	call FarWord
+	ld h, d
+	ld l, e
+	ret
+
+DrawLine:                              ; line [gLine] on tile row [gRow]; moves [gRow] to the next line
+	ld a, [gLine]
+	call LineAddr
+	call FarByte
+	push hl
+	ld e, a
+	ld d, 0
+	ld hl, LineKinds
+	add hl, de
+	add hl, de
+	add hl, de
+	ld a, [hli]
+	ld b, a                            ; palette
 	ld a, [hli]
 	ld h, [hl]
 	ld l, a
-	ld a, l
-	ld [wGuideEntry], a
-	ld a, h
-	ld [wGuideEntry + 1], a
-	ld a, [wGuideSpecies]
-	call GetFarByte
-	ld [wGuideLines], a                ; number of pages
-	ld hl, WildScreen
-	jp Pager
-
-WildScreen:                            ; c = page -> carry when more pages follow
-	push bc
-	call Frame
-	pop bc
-	push bc
-	ld a, [wGuideEntry]                ; hl = page list + 1 + 6 c
-	ld l, a
-	ld a, [wGuideEntry + 1]
-	ld h, a
-	inc hl
-	ld a, c
-	add a
-	ld e, a
-	add a
-	add e
-	ld e, a
-	ld d, 0
-	add hl, de
-	call FarWord                       ; title
 	push hl
-	hlcoord 2, 2
-	ld a, [wGuideSpecies]
-	call FarPlaceString
+	call RowPalette
+	pop de
 	pop hl
-	call FarWord                       ; body
-	push hl
-	hlcoord 1, WILD_BODY_ROW
-	ld a, [wGuideSpecies]
-	call FarPlaceString
-	pop hl
-	call FarWord                       ; marks
-	ld h, d
-	ld l, e
-.mark
-	ld a, [wGuideSpecies]
-	call GetFarByte                    ; candidate count, or 0 at end
-	and a
-	jp z, .marks_done
-	inc hl
-	ld [wGuideSkip], a
-	xor a
-	ld [wWildCaught], a
-	ld [wWildUncaught], a
-.candidate
-	ld a, [wGuideSpecies]
-	call GetFarByte
-	inc hl
-	push hl
-	dec a
-	call CheckCaught                    ; clobbers bc, de, hl
-	ld hl, wWildCaught
-	jr nz, .candidate_count
-	ld hl, wWildUncaught
-.candidate_count
+	ld bc, .next
+	push bc
+	push de
+	ret                                ; jp de, hl = the line's data
+.next
+	ld hl, gRow
 	inc [hl]
+	inc [hl]
+	ret
+
+LineKinds:                             ; db palette / dw routine
+	dbw PAL_TEXT, LineText             ; 0 text
+	dbw PAL_RED, LineText              ; 1 heading
+	dbw PAL_GREEN, LineText            ; 2 place, 받는 곳
+	dbw PAL_TEXT, LineMon              ; 3 이 맵 출현 species: db species / dw candidates — caught mark, percentage
+	dbw PAL_TEXT, LinePlace            ; 4 도감 안내 place: db species / dw candidates — percentage
+	dbw PAL_TEXT, LineLegend           ; 5 전설·환상 name: dw flag address / db mask, species
+	dbw PAL_GREEN, LineRoam            ; 6 where the roaming beast is: dw roam struct / db species (text: '배회')
+	dbw PAL_TEXT, LineProgress         ; 7 배지·도감 count
+
+LineText:
+	ld d, h
+	ld e, l
+	call GRowHL_keep_de
+	ld a, [gBank]
+	jp FarPlaceString
+
+GRowHL_keep_de:
+	push de
+	call GRowHL
+	pop de
+	ret
+
+LineTextAt1:                           ; hl = text
+	ld d, h
+	ld e, l
+	call GRowHL_keep_de
+	inc hl
+	ld a, [gBank]
+	jp FarPlaceString
+
+LineMon:
+	call FarByte
+	ld [gSpecies], a
+	call FarWord
+	push de
+	call LineTextAt1
+	ld a, [gSpecies]
+	call MarkIfCaught
 	pop hl
-	ld a, [wGuideSkip]
-	dec a
-	ld [wGuideSkip], a
-	jr nz, .candidate
-	ld a, [wGuideSpecies]
-	call GetFarByte                    ; number of rows in this block
-	inc hl
-	ld [wWildRows], a
-.row_next
-	ld a, [wGuideSpecies]
-	call GetFarByte                    ; body line
-	inc hl
-	push hl
-	ld hl, wTilemap + SCREEN_W * WILD_BODY_ROW + 1
-	ld de, SCREEN_W * 2
-	and a
-.row
-	jr z, .at_row
-	add hl, de
-	dec a
-	jr .row
-.at_row
-	ld b, h
-	ld c, l
+	jr LineRate
+
+LinePlace:
+	call FarByte
+	ld [gSpecies], a
+	call FarWord
+	push de
+	call LineText
 	pop hl
-	ld a, [wGuideSpecies]
-	call GetFarByte                    ; species
-	inc hl
+; fallthrough
+; The game weighs a species not caught yet 2 and a caught one 1 (user decision 2026-12-16): 100 * weight / total, in halves.
+LineRate:                              ; hl = candidates (db count, species …) of [gSpecies]
+	xor a
+	ld [gCaught], a
+	ld [gUncaught], a
+	call FarByte
+	ld b, a
+.count
+	call FarByte
 	push hl
 	push bc
 	dec a
 	call CheckCaught
 	pop bc
-	jr z, .uncaught
-	ld a, MARK_TILE
-	ld [bc], a
-	push bc
-	ld b, 100                          ; a caught species weighs 1, an uncaught one 2 (user decision 2026-12-16)
-	jr .calculate
-.uncaught
-	push bc
-	ld b, 200
-.calculate
-	ld a, [wWildUncaught]
+	ld hl, gCaught
+	jr nz, .add
+	inc hl                             ; gUncaught
+.add
+	inc [hl]
+	pop hl
+	dec b
+	jr nz, .count
+	ld a, [gUncaught]
 	add a
 	ld c, a
-	ld a, [wWildCaught]
+	ld a, [gCaught]
 	add c
-	ld c, a                            ; denominator 2 x uncaught + caught
-	ld a, b                            ; numerator
-	ld b, 0                            ; quotient
+	cpl
+	ld c, a
+	ld b, $ff
+	inc bc                             ; bc = -(2 * uncaught + caught)
+	push bc
+	ld a, [gSpecies]
+	dec a
+	call CheckCaught
+	pop bc
+	ld hl, 200
+	jr nz, .weight
+	add hl, hl
+.weight
+	xor a
 .divide
-	cp c
-	jr c, .divided
-	sub c
-	inc b
+	add hl, bc
+	jr nc, .divided
+	inc a
 	jr .divide
 .divided
-	ld a, b
-	pop hl                             ; row's mark tile
-	call WildPercent
-	pop hl                             ; next row in block
-	ld a, [wWildRows]
+	push af                            ; a = halves of a percent
+	call GRowHL
+	ld de, SCREEN_W - 1
+	add hl, de
+	push hl
+	ld de, TxtPercent
+	call PlaceString
+	pop hl
+	dec hl
+	pop af
+	srl a
+	jr nc, .whole
+	ld [hl], DIGIT_0 + 5
+	dec hl
+	ld [hl], POINT_TILE
+	dec hl
+.whole
+	jp PutNumLeft
+
+MarkIfCaught:                          ; a = species -> nz and a red mark in column 0 when caught
 	dec a
-	ld [wWildRows], a
-	jp nz, .row_next
-	jp .mark
-.marks_done
+	call CheckCaught
+	ret z
+	call GRowHL
+	ld [hl], MARK_TILE
+	ld de, wAttrmap - wTilemap
+	add hl, de
+	ld [hl], PAL_RED
+	or 1
+	ret
+
+LineLegend:
+	call FarWord
+	push de
+	call FarByte
+	ld b, a
+	push bc
+	call FarByte
+	ld [gSpecies], a
+	call LineTextAt1
+	ld a, [gSpecies]
+	call MarkIfCaught
+	pop bc
+	pop hl
+	ret nz
+	ld a, [hl]
+	and b
+	ret z
+	call GRowHL
+	ld de, GONE_COL
+	add hl, de
+	ld de, TxtGone
+	jp PlaceString
+
+; released and not caught: the struct has the species while it is out, 0 once it was defeated
+LineRoam:
+	call FarWord
+	push de
+	call FarByte
+	ld [gSpecies], a
+	push hl
+	dec a
+	call CheckCaught
+	pop hl
+	pop de
+	jp nz, LineText                    ; caught: just '배회'
+	ld a, [RELEASED_ADDR]
+	and RELEASED_MASK
+	jr nz, .released
+	ld de, TxtNotYet
+.text
+	call GRowHL_keep_de
+	inc hl
+	jp PlaceString
+.released
+	ld h, d
+	ld l, e
+	ld a, [hli]
+	and a
+	ld de, TxtGoneRoam
+	jr z, .text
+	inc hl
+	ld a, [hli]
+	ld b, a
+	ld c, [hl]
+	ld hl, RoamPlaces                  ; db group, number, 0 / dw place name (FindIn's record shape)
+	call FindIn
+	ld de, TxtRoaming
+	jr c, .text
+	inc hl
+	ld a, [hli]
+	ld h, [hl]
+	ld l, a
+	push hl
+	ld de, TxtRoamNow
+	call .text
+	call GRowHL
+	ld de, ROAM_COL
+	add hl, de
+	pop de
+	jp PlaceString
+
+LineProgress:
+	ld d, h
+	ld e, l
+	call GRowHL_keep_de
+	ld a, [gBank]
+	call FarPlaceString                ; ' 배지   /16 · 도감'
+	ld hl, wJohtoBadges
+	ld c, 0
+	call CountBits
+	ld hl, wKantoBadges
+	call CountBits
+	push bc
+	call GRowHL
+	ld de, 5
+	add hl, de
 	pop bc
 	ld a, c
-	inc a
-	ld hl, wGuideLines
-	cp [hl]                            ; carry when c + 1 < pages
-	ret
-
-WildPercent:                           ; a=0..100, hl=row mark tile
-	ld b, a
-	ld de, 14
-	add hl, de                         ; four right-aligned number tiles
-	ld a, BLANK_TILE
-	ld [hli], a
-	ld [hli], a
-	ld [hli], a
-	ld [hl], a
-	ld a, b
+	call PutNumLeft
+	ld hl, wPokedexCaught
 	ld c, 0
-.tens
-	cp 10
-	jr c, .units
-	sub 10
-	inc c
-	jr .tens
-.units
-	add DIGIT_0
-	ld [hld], a
+	ld b, 32
+.bytes
+	push bc
+	push hl
+	call CountBits
+	pop hl
+	inc hl
 	ld a, c
+	pop bc
+	ld c, a
+	dec b
+	jr nz, .bytes
+	call GRowHL
+	ld de, 17
+	add hl, de
+	ld a, c
+	jp PutNumLeft
+
+CountBits:                             ; c += the set bits of [hl]
+	ld a, [hl]
+.bit
 	and a
 	ret z
+	add a
+	jr nc, .bit
+	inc c
+	jr .bit
+
+DrawLegendCount:                       ; n/N after '전설·환상 잡음'
+	ld hl, LegendSpecies
+	ld b, 0
+.loop
+	ld a, [hli]
+	and a
+	jr z, .count_done
+	push hl
+	push bc
+	dec a
+	call CheckCaught
+	pop bc
+	pop hl
+	jr z, .loop
+	inc b
+	jr .loop
+.count_done
+	hlcoord CAUGHT_COL + 1, TITLE_ROW
+	ld a, b
 	cp 10
-	jr c, .write_tens
-	ld a, DIGIT_0
-	ld [hld], a
-	ld a, DIGIT_0 + 1
-	ld [hl], a
-	ret
-.write_tens
-	add DIGIT_0
-	ld [hl], a
-	ret
-
-FarWord:                               ; de = the word at [wGuideSpecies]:hl, hl += 2
-	ld a, [wGuideSpecies]
-	call GetFarByte
-	ld e, a
+	jr nc, .two
+	dec hl
+.two
+	push hl
+	call PutNumLeft
+	pop hl
 	inc hl
-	ld a, [wGuideSpecies]
-	call GetFarByte
-	ld d, a
+	ld [hl], SLASH_TILE
 	inc hl
-	ret
+	inc hl
+	ld a, NUM_LEGENDS                  ; two digits
+	jp PutNumLeft
 
-FindWild:                              ; b = map group, c = map number -> hl = its bank byte (nc) or carry
-	ld hl, WildIndex
-FindIn:                                ; hl = index
+FindIn:                                ; hl = index, b = map group, c = map number -> hl = its bank byte (nc) or carry
 .loop
 	ld a, [hli]
 	cp $ff
@@ -681,227 +1104,226 @@ FindIn:                                ; hl = index
 	scf
 	ret
 
-; 전설과 환상: the fixed legends (done when their object's flag is set) and the three roaming beasts (where now)
-PageLegends:
-	ld hl, LegendScreen
-	jp Pager
-
-LegendScreen:                          ; c = screen
-	push bc
-	ld de, TxtLegendTitle
-	call FrameTitle
-	pop bc
-	ld a, c                            ; hl = LegendTable + 6 * (6 c)
-	add a
-	ld b, a
-	add a
-	add b
-	ld l, a
-	ld h, 0
-	ld d, h
-	ld e, l
-	add hl, hl
-	add hl, de
-	add hl, hl
-	ld de, LegendTable
-	add hl, de
-	xor a
-	ld [wGuideLines], a
-.loop
-	ld a, [hl]
-	cp $ff
-	jr z, .end                         ; (carry clear)
-	ld a, [wGuideLines]
-	cp LIST_LINES
-	jr z, .more
-	ld a, l
-	ld [wGuideEntry], a
-	ld a, h
-	ld [wGuideEntry + 1], a
-	call LegendLine
-	ld hl, wGuideLines
-	inc [hl]
-	call LoadEntry
-	ld de, 6
-	add hl, de
-	jr .loop
-.more
-	scf
-.end
-	ret
-
-LoadEntry:                             ; hl = [wGuideEntry]
-	ld a, [wGuideEntry]
-	ld l, a
-	ld a, [wGuideEntry + 1]
-	ld h, a
-	ret
-
-; entry: db kind (0 fixed, 1 roaming, 2 note — a text-only line, e.g. the wing a legend needs); dw text; dw address; db mask
-; fixed: address/mask = its event flag; roaming: address = its roam struct (species, level, group, number)
-LegendLine:
-	call LoadEntry
-	inc hl
-	ld a, [hli]
-	ld e, a
-	ld d, [hl]
-	push de
-	ld a, [wGuideLines]
-	call RowAddr
-	pop de
-	call PlaceString
-	call LoadEntry
-	ld a, [hl]
-	cp 2
-	ret z                              ; note: text only
-	ld a, [hli]
-	and a
-	jr nz, .roaming
-	inc hl
-	inc hl
-	ld a, [hli]
-	ld e, a
-	ld a, [hli]
-	ld d, a
-	ld a, [de]
-	and [hl]
-	ret z
-.done
-	ld a, [wGuideLines]
-	call RowAddr
-	ld de, DONE_COL - CURSOR_COL
-	add hl, de
-	ld de, TxtDone
-	jp PlaceString
-.roaming
-	inc hl
-	inc hl
-	ld a, [hli]
-	ld h, [hl]
-	ld l, a
-	ld a, [hli]                        ; species (0 = not out yet, or caught / defeated)
-	and a
-	jr z, .gone
-	inc hl
-	ld a, [hli]
-	ld b, a
-	ld c, [hl]
-	ld hl, RoamPlaces                  ; db group, number, 0 / dw place name (FindIn's record shape)
-	call FindIn
-	ret c
-	inc hl
-	ld a, [hli]
-	ld d, [hl]
-	ld e, a
-	jr .place
-.gone
-	ld a, [RELEASED_ADDR]
-	and RELEASED_MASK
-	jr nz, .done
-	ld de, TxtNotYet
-.place
-	push de
-	ld a, [wGuideLines]
-	call RowAddr
-	ld de, ROAM_PLACE_COL - CURSOR_COL
-	add hl, de
-	pop de
-	jp PlaceString
-
-; 다음 목표: the first goal whose RAM bit (event flag or badge) is not set yet
-PageGoal:
-	ld de, TxtGoalTitle
-	call FrameTitle
-	ld hl, GoalTable
-.loop
-	ld a, [hli]
-	ld e, a
-	ld a, [hli]
-	ld d, a
-	or e
-	jr z, .show                        ; end: dw 0, dw the 'all done' text
-	ld a, [de]
-	and [hl]
-	inc hl
-	jr z, .show
-	inc hl
-	inc hl
-	jr .loop
-.show
-	ld a, [hli]
-	ld d, [hl]
-	ld e, a
-	hlcoord 2, 5
-	call PlaceString
-	call WaitBGMap
-	jp WaitAB
-
-; 도감 안내: species not caught yet, each with where to get it (strings made at build time)
+; 도감 안내: the species not caught yet; A opens the species' own list and B comes back to the same row
 PageDex:
-	ld hl, DexScreen
-	jp Pager
-
-DexScreen:                             ; c = screen
-	push bc
-	ld de, TxtDexTitle
-	call FrameTitle
-	pop bc
-	ld a, c
-	add a
-	ld b, a
-	add a
-	add b
-	ld [wGuideSkip], a                 ; 6 c uncaught species before this screen
 	xor a
-	ld [wGuideSpecies], a              ; species - 1
-	ld [wGuideLines], a
-.loop
-	ld a, [wGuideSpecies]
-	cp NUM_SPECIES
-	jr nc, .end
+	ld [dTop], a
+	ld [dRow], a
+	ld [dCount], a
+.count
+	push af
 	call CheckCaught
-	jr nz, .next
-	ld a, [wGuideLines]
-	cp LIST_LINES
-	jr z, .more
-	ld a, [wGuideSkip]
+	jr nz, .counted
+	ld hl, dCount
+	inc [hl]
+.counted
+	pop af
+	inc a
+	cp NUM_SPECIES
+	jr c, .count
+	ld a, [dCount]
 	and a
-	jr z, .show
+	ld hl, DexAllList
+	jp z, OpenListAt
+.open
+	call TextColors
+.draw
+	call DrawDex
+.key
+	call ReadKeys
+	jr z, .direction
+	bit 1, a
+	ret nz
+	ld a, [dTop]
+	ld b, a
+	ld a, [dRow]
+	add b
+	call DexSpecies
+	ld e, a                            ; hl = DexIndex + 3 * (species - 1)
+	ld d, 0
+	ld hl, DexIndex
+	add hl, de
+	add hl, de
+	add hl, de
+	call OpenListAt
+	jr .draw
+.direction
+	ld hl, dTop
+	ld c, [hl]
+	ld b, a
+	ld a, [dRow]
+	add c
+	ld c, a                            ; c = cursor index
+	bit 7, b
+	jr nz, .down
+	bit 6, b
+	jr nz, .up
+	bit 4, b
+	jr nz, .right
+	bit 5, b
+	jr z, .key
+	ld b, BODY_LINES
+	jr .back
+.up
+	ld b, 1
+.back
+	ld a, c
+	and a
+	jr z, .key
+	sub b
+	jr nc, .select
+	xor a
+	jr .select
+.right
+	ld b, BODY_LINES
+	jr .forward
+.down
+	ld b, 1
+.forward
+	ld a, [dCount]
 	dec a
-	ld [wGuideSkip], a
-	jr .next
-.show
-	ld a, [wGuideLines]
-	call RowAddr
-	push hl
-	ld a, [wGuideSpecies]
+	cp c
+	jr z, .key
+	ld d, a
+	ld a, c
+	add b
+	jr c, .last
+	cp d
+	jr c, .select
+.last
+	ld a, d
+.select                                ; a = new cursor index; the row stays while the list can move
+	ld c, a
+	ld a, [dRow]
+	ld b, a
+	ld a, c
+	sub b
+	jr nc, .top_ok
+	xor a
+.top_ok
+	ld b, a                            ; wanted top
+	ld a, [dCount]
+	sub BODY_LINES
+	jr nc, .max_ok
+	xor a
+.max_ok
+	cp b
+	jr nc, .top_set
+	ld b, a
+.top_set
+	push bc
+	call .cursor_off
+	pop bc
+	ld hl, dTop
+	ld a, [hl]
+	ld [hl], b
+	ld d, a
+	ld a, c
+	sub b
+	ld [dRow], a
+	ld a, d
+	cp b
+	push af
+	call MoveSound
+	pop af
+	jp nz, .draw
+	call DexCursor
+	jp .key
+.cursor_off
+	call DexCursorHL
+	ld [hl], BLANK_TILE
+	ret
+
+DexCursorHL:
+	ld a, [dRow]
+	add a
+	add BODY_ROW
+	jp RowHL
+
+DexCursor:                             ; cursor and position only
+	call DexCursorHL
+	ld [hl], CURSOR_TILE
+	hlcoord 13, TITLE_ROW
+	ld a, BLANK_TILE
+	ld c, 7
+.blank
+	ld [hli], a
+	dec c
+	jr nz, .blank
+	ld a, [dCount]
+	ld c, a
+	ld a, [dTop]
+	ld b, a
+	ld a, [dRow]
+	add b
+	inc a
+	ld b, a
+	jp DrawPosition
+
+DrawDex:
+	call BeginScreen
+	ld a, BANK(PageDex)
+	ld de, TxtDexTitle
+	call DrawTitle
+	hlcoord 0, HELP_ROW
+	ld de, TxtHelpDex
+	call PlaceString
+	call DexCursor
+	ld a, BODY_ROW
+	ld [gRow], a
+	ld a, [dTop]
+	call DexSpecies
+.row
+	ld [gSpecies], a                   ; species - 1
 	ld e, a
 	ld d, 0
-	ld hl, DexStrings
+	ld hl, DexRows
 	add hl, de
 	add hl, de
-	ld a, [hli]
-	ld d, [hl]
-	ld e, a
-	pop hl
-	call PlaceString
-	ld hl, wGuideLines
+	ld a, BANK(DexRows)
+	ld [gBank], a
+	call FarWord
+	call GRowHL_keep_de
+	inc hl
+	ld a, [gBank]
+	call FarPlaceString
+	ld hl, gRow
 	inc [hl]
+	inc [hl]
+	ld a, [hl]
+	cp HELP_ROW
+	jp nc, ShowList
+	ld a, [gSpecies]
 .next
-	ld hl, wGuideSpecies
-	inc [hl]
-	jr .loop
-.more
-	scf
-	ret
-.end
-	ld a, [wGuideLines]
-	and a
-	ret nz                             ; (carry clear)
-	hlcoord 2, 5
-	ld de, TxtDexAll
-	call PlaceString
-	and a
+	inc a
+	cp NUM_SPECIES
+	jp nc, ShowList
+	push af
+	call CheckCaught
+	jr nz, .caught
+	pop af
+	jr .row
+.caught
+	pop af
+	jr .next
+
+DexSpecies:                            ; a = index among the species not caught yet -> a = species - 1
+	inc a
+	ld [dSkip], a
+	ld a, -1
+.next
+	inc a
+	push af
+	call CheckCaught
+	jr nz, .caught
+	ld hl, dSkip
+	dec [hl]
+	jr z, .found
+.caught
+	pop af
+	jr .next
+.found
+	pop af
 	ret
 
 CheckCaught:                           ; a = species - 1 -> nz when caught

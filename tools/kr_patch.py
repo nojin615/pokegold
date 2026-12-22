@@ -891,7 +891,7 @@ def patch_trees(r):
       the game never read it, and the user was told these trees get the forest list.
     - RockMonEncounter: the 40 percent roll is removed (maps without a Rock Smash table stay without encounters).
     Night sleep of the tree Pokémon (LoadEnemyMon.TreeMon) is unchanged (not chosen by the user).
-    Maps with headbutt trees are all in TreeMonMaps (kr_guide_data.tree_species checks it when the guide is built)."""
+    Maps with headbutt trees are all in TreeMonMaps (kr_guide_data.tree_maps checks it when the guide is built)."""
     lay = D.tree_layout(r.d)
     sets = sorted(k for k, o in lay["sets"].items() if 0 < k < len(lay["sets"]) - 2)
     rock = {st for _, _, _, st in D.tree_map_rows(r.d, lay["rock_maps"])}
