@@ -8,6 +8,9 @@
 #   save + backups stay in /srv/pokegold/data (never touched here); files no longer used stay on the server
 #   only files whose sha256 differs from the server copy are sent, one at a time: scp to <file>.new -> mv right away
 #   (at most one .new on the server at a time; a failure deletes it — trap), leftover *.new from older runs are removed first
+#   before the first file is sent: free space on the server >= biggest file to send (its .new) + growth of every file to send
+#   + 100MB, or nothing is sent and the run stops (12-23: a 208MB ROM filled a disk with 131MB left)
+#   web/index.html (the version numbers on the first screen) goes last, after every ROM is in place
 #   -> restart pokegold-web -> compare sha256 with local
 # --setup (first time only): create /srv/pokegold, the pokegold-web systemd unit (127.0.0.1:8789)
 #   and append the pokemon. site to /etc/caddy/Caddyfile with the same basicauth line as agent_town
@@ -132,17 +135,39 @@ up() {  # local file, absolute path on the server
   ssh "${O[@]}" "$H" "mv '$CUR' '$2'"
   CUR=""
 }
-sent=0; SENT_NAMES=()
+# files that differ from the server copy, index.html last
+SEND=(); LAST=()
 for pr in "${PAIRS[@]}" "tools/web_server.py|web_server.py"; do
   f=${pr%%|*}; name=${pr#*|}
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$(echo "$REMOTE_SUMS" | grep " $name\$" | cut -d' ' -f1)" ] && continue
+  if [ "$name" = index.html ]; then LAST+=("$pr"); else SEND+=("$pr"); fi
+done
+SEND+=(${LAST[@]+"${LAST[@]}"})
+# free space check (bytes): each file is sent as .new next to the old copy, then replaces it
+if [ ${#SEND[@]} -gt 0 ]; then
+  SPACE=$(ssh "${O[@]}" "$H" "df -B1 --output=avail /srv/pokegold/web | tail -n 1; cd /srv/pokegold/web && find . -type f -printf '%s %P\n'; stat -c '%s %n' ../web_server.py 2>/dev/null || true")
+  FREE=$(echo "$SPACE" | head -n 1 | tr -d ' \r'); MARGIN=$((100 * 1024 * 1024)); BIG=0; GROW=0; BIGNAME=
+  [[ "$FREE" =~ ^[0-9]+$ ]] || { echo "could not read the free space on the server, nothing sent: '$FREE'"; exit 1; }
+  for pr in "${SEND[@]}"; do
+    name=${pr#*|}; new=$(stat -c %s "${pr%%|*}")
+    old=$(echo "$SPACE" | tail -n +2 | awk -v n="$name" '{ sub("^../", "", $2) } $2 == n { print $1; exit }')
+    if [ "$new" -gt "$BIG" ]; then BIG=$new; BIGNAME=$name; fi
+    if [ "$new" -gt "${old:-0}" ]; then GROW=$((GROW + new - ${old:-0})); fi
+  done
+  NEED=$((BIG + GROW + MARGIN)); mb() { echo "$(( ($1 + 1048575) / 1048576 ))MB"; }
+  echo "server free $(mb "$FREE"), needed $(mb "$NEED") = biggest $(mb "$BIG") ($BIGNAME) + growth $(mb "$GROW") + margin $(mb "$MARGIN"), files to send ${#SEND[@]}"
+  [ "$FREE" -ge "$NEED" ] || { echo "not enough space on the server, nothing sent"; exit 1; }
+fi
+sent=0; SENT_NAMES=()
+for pr in ${SEND[@]+"${SEND[@]}"}; do
+  f=${pr%%|*}; name=${pr#*|}
   if [ "$name" = web_server.py ]; then up "$f" /srv/pokegold/web_server.py; else up "$f" "/srv/pokegold/web/$name"; fi
   echo "sent: $name"; sent=$((sent + 1)); SENT_NAMES+=("$name")
 done
 echo "changed files sent: $sent"
 R=$(ssh "${O[@]}" "$H" "sudo systemctl restart pokegold-web && sleep 2 && systemctl is-active pokegold-web && $SUMS")
 echo "$R" | head -n 1   # service state; sums are printed only for the files sent this run (the full list is ~90 lines)
-for n in "${SENT_NAMES[@]}"; do echo "$R" | grep " $n\$"; done
+for n in ${SENT_NAMES[@]+"${SENT_NAMES[@]}"}; do echo "$R" | grep " $n\$"; done
 ok=1
 for pr in "${PAIRS[@]}" "tools/web_server.py|web_server.py"; do
   f=${pr%%|*}; name=${pr#*|}
