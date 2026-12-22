@@ -1,14 +1,15 @@
 """ui_check.py --out <folder>: the web player's screen layout check before a deploy (user request 2026-11-17: UI overlaps).
 
 Serves web/ locally (tools/web_server.py) and opens play.html for one game of each kind (GB gold, GBA firered,
-DS diamond) as a phone browser and as the Android app would (window.PokeApp stub; the app's GB/GBA WebView has no
-cross-origin isolation, so those run on EmulatorJS), upright and sideways, on two phone sizes. For each it checks:
+DS diamond) as the Poke Box app would (window.PokeApp stub; the app's GB/GBA WebView has no
+cross-origin isolation), upright and sideways, on two phone sizes. For each it checks:
 - the bug key, the note line (filled with a sample text), every button, the screen box: inside the viewport
 - the bug key and the note line do not overlap each other or any button; the app's time·battery corner (#clock) overlaps none of them
 - the bug report dialog (with a tall full-screen capture in the app) fits the viewport and its send key is visible,
   also with the keyboard up (viewport height cut to 520)
 - app0: the app's WebView can still be 0×0 when the page first lays out (HeartGold report 2026-11-18: white screen,
   screen box 0×0) — the page starts with innerWidth/innerHeight 0, then gets its real size and a resize
+- browser: without window.PokeApp nothing starts (no emulator, no save request) and the 'use the app' card links the app
 Writes <out>/ui_check.txt (FAIL lines first) and <out>/ui_check.png (all screens). Exit code 1 if anything failed.
 
 python -X utf8 tools/ui_check.py --out .build/ui_check
@@ -115,7 +116,7 @@ def main():
         with sync_playwright() as p:
             b = p.chromium.launch()
             for game in GAMES:
-                for mode in ("web", "app", "app0"):
+                for mode in ("app", "app0"):
                     for size, (w0, h0) in SIZES.items():
                         for orient in ("port", "land"):
                             if mode == "app0" and (size, orient) != ("s23", "port"):

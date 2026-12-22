@@ -309,16 +309,20 @@
     // confirm
     let sel = 'yes';
     function setSel(s) { sel = s; $('#yes').classList.toggle('sel', s === 'yes'); $('#no').classList.toggle('sel', s === 'no'); }
+    // the games run only in the Poke Box app (사용자 결정 12-22): anywhere else the same card gives the app instead
+    const IN_APP = !!window.PokeApp;
+    if (!IN_APP) { $('#yes').textContent = '앱 받기'; $('#no').textContent = '닫기'; }
     function ask() {
-      $('#ask').textContent = `포켓몬스터 ${GAMES[cur].name} 버전을 시작하시겠습니까?`;
+      $('#ask').textContent = IN_APP ? `포켓몬스터 ${GAMES[cur].name} 버전을 시작하시겠습니까?` : 'Poke Box 앱에서 해 주세요';
       $('#scrim').hidden = false; setSel('yes');
     }
     function close() { $('#scrim').hidden = true; }
     function start() {
       close();
+      if (!IN_APP) { location.href = 'app/pokemon-app.apk'; return; }
       // Android app, DS game: the app gets it ready (download card here) and opens its own screen — the music goes on
       // until then (사용자 2026-11-17: 플레이하기 전까지 대표 음악 유지), no white
-      if (window.PokeApp && GAMES[cur].ar === '2 / 3') { location.href = `play.html?game=${GAMES[cur].id}`; return; }
+      if (GAMES[cur].ar === '2 / 3') { location.href = `play.html?game=${GAMES[cur].id}`; return; }
       $('#white').classList.add('on');
       // the music fades with the white (phones that fix the volume just stop it at the end)
       const fade = setInterval(() => {

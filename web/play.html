@@ -1,17 +1,17 @@
 <!DOCTYPE html>
-<!-- mod: play screen on the mGBA web core (Game Boy, Color and Advance), and for DS games (.nds) the
-     EmulatorJS melonDS core (ejs/data/, EmulatorJS 4.2.3 — non-minified src loaded with EJS_DEBUG_XX):
-     the same body in the game's color with both DS screens stacked (the lower one takes touches),
-     X/Y added to the face buttons, the same server save slot (polled every 2 s, sent when it changed).
-     play.html?game=<id>  — ids in GAMES below (Korean mod builds, roms/<id>.gba|gbc, copied in at deploy).
+<!-- mod: play screen of the Poke Box Android app (melonDS-android + REA_repo tools/ds_app/melonds.patch). The games run
+     only in that app (사용자 결정 12-22): opened anywhere else (no window.PokeApp) this page starts nothing and shows where
+     to get the app.
+     - DS games (.nds): the app runs the game natively under this page; the page draws the body, buttons and touch screen
+     - Game Boy, Color and Advance: the EmulatorJS mGBA core here in the app's WebView (ejs/data/, EmulatorJS 4.2.3 — non-minified
+       src loaded with EJS_DEBUG_XX); the save is polled every 2 s and sent when it changed
+     play.html?game=<id>  — ids in GAMES below (Korean mod builds, roms/<id>.gba|gbc|nds, copied in at deploy).
      The device frame is the owner's photo of the handheld (frames/<gbc|gba>.webp, not in git): the game
      picture covers the photo's screen, the photo's buttons are the touch targets, the photo's power lamp
      shows the save state. A game whose frame photo is missing gets the picture and plain buttons.
-     Save: one server slot per game (api/save?slot=), uploaded about a second after the game writes it
+     Save: one server slot per game (api/save?slot=), uploaded about two seconds after the game writes it
      (Gold/Silver: only when the game data part changed — they write scratch to save RAM all the time);
-     the browser's own copy (IndexedDB) is the fallback when the server cannot be reached.
-     play.html?game=<id>&preview=1 — for the first screen: no frame, no save, sound off until the parent
-     page turns it on, the intro is fast-forwarded and skipped to the title screen (PREVIEW_SKIP). -->
+     the WebView's own copy (IndexedDB) is the fallback when the server cannot be reached. -->
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
@@ -158,7 +158,6 @@
     #bugSend { background: #f2c14e; color: #1a1405; }
     #bugCancel { background: #3a3d44; color: #eee; }
     #bugNote { font-size: 12px; color: #aaa; min-height: 16px; }
-    body.preview #bugBtn { display: none; }
     /* inside the Android app the phone's status bar is hidden: current time and battery in the bottom-right corner (user 12-01 — '하루종일 하게되더라고') */
     #clock { display: none; position: fixed; right: calc(env(safe-area-inset-right, 0px) + 24px); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); z-index: 10000;
              font: 600 12px/1 system-ui, sans-serif; padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35);
@@ -166,15 +165,16 @@
     html.inapp #clock { display: block; }
     /* upright: the bottom row has the game-select and speed keys — one row above them, at the right edge */
     @media (orientation: portrait) { html.inapp #clock { right: calc(env(safe-area-inset-right, 0px) + 10px); bottom: calc(env(safe-area-inset-bottom, 0px) + 50px); } }
-    html.inapp body.preview #clock { display: none; }
     /* EmulatorJS's own notices (e.g. 'Fast-Forward.') — the speed key already shows the speed */
     #ejs .ejs_message { display: none !important; }
     /* app mode (Android app draws the DS screens under this page): no page background, the screen box is a hole */
     html.app, html.app body { background: transparent; }
     html.app #msg { pointer-events: none; }
     html.app #fadein { display: none; }
-    /* preview: the picture only */
-    body.preview #corner, body.preview #msg, body.preview #fadein { display: none; }
+    #appOnly { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+    #appOnly p { margin: 0 0 8px; font-size: 20px; font-weight: 700; }
+    #appOnly a { min-width: 180px; padding: 12px 28px; border-radius: 999px; background: #f2c14e; color: #1a1405; font-weight: 700; text-decoration: none; }
+    #appOnly a.ghost { background: #2c313b; color: #e6e8ec; }
   </style>
 </head>
 <body>
@@ -235,42 +235,27 @@
              } },
       gba: null,  // photo pending
     };
-    // first screen: how to reach the title screen — press `button` after `frames` emulated frames
-    const PREVIEW_SKIP = {
-      yellow: { frames: 600, button: 'Start' }, gold: { frames: 720, button: 'Start' }, silver: { frames: 720, button: 'Start' },
-      ruby: { frames: 600, button: 'Start' }, sapphire: { frames: 600, button: 'Start' },
-      firered: { frames: 600, button: 'Start' }, leafgreen: { frames: 600, button: 'Start' }, emerald: { frames: 600, button: 'Start' },
-      diamond: { frames: 900, button: 'Start' }, pearl: { frames: 900, button: 'Start' },
-      platinum: { frames: 900, button: 'Start' },
-      heartgold: { frames: 1500, button: 'Start' }, soulsilver: { frames: 1500, button: 'Start' },
-      black: { frames: 1200, button: 'Start' }, white: { frames: 1200, button: 'Start' },
-      black2: { frames: 900, button: 'Start' }, white2: { frames: 900, button: 'Start' },
-    };
     const SPEEDS = [1, 2, 3, 5, 10];   // 사용자 신고(2026-11-17): 하트골드 ×3으로는 느림 — ×10까지
 
     const q = new URLSearchParams(location.search);
     const id = GAMES[q.get('game')] ? q.get('game') : 'gold';
     const G = GAMES[id];
-    const PREVIEW = q.get('preview') === '1';
     const $ = (s) => document.querySelector(s);
     document.title = `포켓몬스터 ${G.name}`;
-    if (PREVIEW) document.body.classList.add('preview');
 
     const isGbc = G.rom.endsWith('.gbc');
     const isNds = G.rom.endsWith('.nds');
-    // Android app (pokegold DS app = melonDS): it runs the game natively under this page and gives window.PokeApp
+    // Android app (Poke Box): it gives window.PokeApp. DS games run natively under this page (APP); GB·GBA run here on
+    // EmulatorJS without threads (its WebView has no cross-origin isolation)
     const APP = isNds && !!window.PokeApp;
     if (window.PokeApp) document.documentElement.classList.add('inapp');
-    // EmulatorJS (no threads) for DS, and for GB·GBA where the threaded mGBA web core cannot run: no cross-origin
-    // isolation (the Android app's WebView). Chrome keeps the mGBA web core.
-    const EJSMODE = isNds || !self.crossOriginIsolated;
     if (APP) document.documentElement.classList.add('app');
     const [SW, SH] = isGbc ? [160, 144] : isNds ? [256, 384] : [240, 160];
 
     // ---------- layout ----------
     async function loadFrame() {
       const f = FRAMES[G.frame];
-      if (PREVIEW || !f) return null;
+      if (!f) return null;
       const ok = await new Promise((res) => { const i = new Image(); i.onload = () => res(true); i.onerror = () => res(false); i.src = f.src; });
       return ok ? f : null;
     }
@@ -287,9 +272,6 @@
         for (const [k, v] of Object.entries(f.hot)) {
           html += `<button class="part hot ${v[4] || ''}" data-k="${k}" aria-label="${k}" style="${box(v[0], v[1], v[2], v[3])}"></button>`;
         }
-      } else if (PREVIEW) {
-        dev.style.width = SW * 4 + 'px'; dev.style.height = SH * 4 + 'px';
-        html += `<div class="part" style="${box(0, 0, SW * 4, SH * 4)}"><canvas id="screen" width="${SW}" height="${SH}"></canvas></div>`;
       } else {
         // every game on the drawn device body (Gold/Silver too — 사용자 2026-11-17: 골드·실버 화면이 구식)
         shellLayout = layoutKind();
@@ -308,8 +290,7 @@
     function placeCanvas() {
       const slot = $('#screenbox');
       if (!slot || APP) return;   // layouts that write the canvas themselves; app: the screen box stays an empty hole
-      if (!canvasEl && EJSMODE) { canvasEl = document.createElement('div'); canvasEl.id = 'ejs'; canvasEl.style.cssText = 'width:100%;height:100%'; }
-      if (!canvasEl) { canvasEl = document.createElement('canvas'); canvasEl.id = 'screen'; canvasEl.width = SW; canvasEl.height = SH; }
+      if (!canvasEl) { canvasEl = document.createElement('div'); canvasEl.id = 'ejs'; canvasEl.style.cssText = 'width:100%;height:100%'; }
       slot.appendChild(canvasEl);
     }
 
@@ -461,7 +442,7 @@
           shellBlind = !(innerWidth > 0 && innerHeight > 0);
           dev.innerHTML = shellHtml(kind);
           placeCanvas();
-          if (M || APP) bindPointers();
+          bindPointers();
           lamp(lastLamp);
         }
       }
@@ -470,7 +451,7 @@
     function fit() {
       const dev = $('#dev');
       const w = parseFloat(dev.style.width), h = parseFloat(dev.style.height);
-      const top = PREVIEW || dev.classList.contains('shellui') ? 0 : 44;   // room for the corner buttons
+      const top = dev.classList.contains('shellui') ? 0 : 44;   // room for the corner buttons
       const s = Math.min(vw() / w, (vh() - top) / h);
       dev.style.transform = `translate(-50%, calc(-50% + ${top / 2}px)) scale(${s})`;
       // GBA upright: the L·R keys sit under the bug key — notes go in the free band right under the screen instead
@@ -525,34 +506,17 @@
       for (let i = lo; i < hi; i++) if (a[i] !== b[i]) return false;
       return true;
     }
-    async function upload(force) {
-      const data = M.getSave();
-      if (!data || !data.length) return;
-      if (G.save && !force) {
-        if (!sent) { sent = data.slice(); return; }
-        if (sameGameData(data, sent)) return;
-      }
-      lamp('busy');
-      try {
-        const r = await fetch(SAVE_URL, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: data.slice() });
-        if (r.ok) sent = data.slice();
-        lamp(r.ok ? 'ok' : 'fail', r.ok ? '' : '서버 저장에 실패해서 이 기기에만 저장했어요');
-      } catch (e) {
-        lamp('fail', '서버에 연결되지 않아 이 기기에만 저장했어요');
-      }
-      M.FSSync();
-    }
 
     // ---------- input ----------
     function press(k, on) {
       const el = document.querySelector(`[data-k="${k}"]`);
       if (el) el.classList.toggle('on', on);
       if (APP) { PokeApp.key(k, on); return; }
-      if (EJSMODE) { const i = NDS_KEYS[k]; if (i !== undefined && EJ()) EJ().gameManager.simulateInput(0, i, on ? 1 : 0); return; }
-      on ? M.buttonPress(k) : M.buttonUnpress(k);
+      const i = EJS_KEYS[k];
+      if (i !== undefined && EJ()) EJ().gameManager.simulateInput(0, i, on ? 1 : 0);
     }
-    // EmulatorJS input numbers (data/src/emulator.js nds layout)
-    const NDS_KEYS = { B: 0, Y: 1, Select: 2, Start: 3, Up: 4, Down: 5, Left: 6, Right: 7, A: 8, X: 9, L: 10, R: 11 };
+    // EmulatorJS input numbers (data/src/emulator.js)
+    const EJS_KEYS = { B: 0, Y: 1, Select: 2, Start: 3, Up: 4, Down: 5, Left: 6, Right: 7, A: 8, X: 9, L: 10, R: 11 };
     const EJ = () => window.EJS_emulator && window.EJS_emulator.gameManager ? window.EJS_emulator : null;
     function bindPointers() {
       document.querySelectorAll('[data-k]').forEach((el) => {
@@ -565,7 +529,6 @@
       bindPointers();
       const KEYS = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
                      KeyX: 'A', KeyZ: 'B', Enter: 'Start', Tab: 'Select', KeyA: 'L', KeyS: 'R', KeyC: 'X', KeyV: 'Y' };
-      if (M) M.toggleInput(false);  // keyboard goes through the same path as touch
       addEventListener('keydown', (e) => {
         if (e.target && e.target.id === 'bugText') return;   // typing a bug report is not game input
         if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { if (!e.repeat) nextSpeed(); return; }
@@ -580,7 +543,7 @@
     function nextSpeed() {
       speedIdx = (speedIdx + 1) % SPEEDS.length;
       if (APP) PokeApp.speed(SPEEDS[speedIdx]);
-      else if (EJSMODE) {
+      else {
         // the core takes the ratio only when fast-forward turns on, and an off+on in the same moment is no change:
         // turn it off, then set the ratio and turn it on a moment later (×2 → ×5 stayed ×2 before)
         const e = EJ(), x = SPEEDS[speedIdx];
@@ -589,7 +552,6 @@
           if (x > 1) setTimeout(() => { e.gameManager.setFastForwardRatio(x); e.gameManager.toggleFastForward(1); }, 100);
         }
       }
-      else M.setFastForwardMultiplier(SPEEDS[speedIdx]);
       const b = $('#speed');
       b.textContent = `×${SPEEDS[speedIdx]}`;
       b.classList.toggle('fast', SPEEDS[speedIdx] > 1);
@@ -597,123 +559,36 @@
       if (lbl) lbl.textContent = `속도 ×${SPEEDS[speedIdx]}`;
     }
 
-    // sound needs a touch or key first (browser rule); the first screen calls these from its own touch
-    let M = null;
-    window.unlockAudio = () => { try { M && M.resumeAudio(); } catch (e) {} };
-    window.setPreviewSound = (on) => { try { if (!M) return; M.setVolume(on ? 1 : 0); if (on) M.resumeAudio(); } catch (e) {} };
-    for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => window.unlockAudio(), { capture: true });
-
     // ---------- start ----------
-    // what went wrong is shown on the screen (preview: in the first screen's card), never a silent blank
+    // what went wrong is shown on the screen never a silent blank
     function report(text) {
-      if (PREVIEW) { try { parent.postMessage({ previewStatus: id, text }, location.origin); } catch (e) {} }
-      else { $('#msg').textContent = text; if (text && !/불러오는 중/.test(text)) $('#fadein').classList.add('off'); }   // 오류 문구가 흰 덮개에 가리지 않게
+      $('#msg').textContent = text;
+      if (text && !/불러오는 중/.test(text)) $('#fadein').classList.add('off');   // 오류 문구가 흰 덮개에 가리지 않게
     }
     // EmulatorJS asks for a screen wake lock; a denied request is not a game error
     const benign = (t) => /wake lock/i.test(String(t));
     addEventListener('error', (e) => { if (!benign(e.message)) report('오류: ' + (e.message || e.type)); });
     addEventListener('unhandledrejection', (e) => { const t = (e.reason && e.reason.message) || e.reason; if (!benign(t)) report('오류: ' + t); });
+    // not in the app: nothing starts and no save is touched, only where to get the app
+    function appOnly() {
+      $('#fadein').classList.add('off');
+      for (const x of ['#stage', '#corner', '#bugBtn', '#clock']) $(x).style.display = 'none';
+      const d = document.createElement('div');
+      d.id = 'appOnly';
+      d.innerHTML = '<p>Poke Box 앱에서 해 주세요</p><a href="app/pokemon-app.apk" download>앱 받기</a><a class="ghost" href="./">판 선택</a>';
+      document.body.appendChild(d);
+    }
     (async () => {
+      if (!window.PokeApp) { appOnly(); return; }
       const f = await loadFrame();
       build(f);
       if (APP) { startApp(); return; }
       report('불러오는 중…');
-      if (EJSMODE) {
-        // layouts that write their own <canvas id="screen"> get the EmulatorJS box instead
-        const c = $('#screen');
-        if (c && c.tagName === 'CANVAS') { const d = document.createElement('div'); d.id = 'ejs'; d.style.cssText = 'width:100%;height:100%'; c.replaceWith(d); canvasEl = d; }
-        startNds(); return;
-      }
-      try {
-        const { default: mGBA } = await import('./mgba/mgba.js');
-        M = await mGBA({ canvas: $('#screen') });
-      } catch (e) { report('에뮬레이터 시작 실패: ' + (e.message || e)); return; }
-      await M.FSInit();
-      M.setCoreSettings({ autoSaveStateEnable: false, restoreAutoSaveStateOnLoad: false, rewindEnable: false });
-      const paths = M.filePaths();
-      const romPath = `${paths.gamePath}/${G.rom}`;
-      const savePath = `${paths.savePath}/${G.rom.replace(/\.\w+$/, '')}.sav`;
-      // ROM은 매번 서버에 재확인(같은 크기 새 ROM도 받음) — EmulatorJS 쪽은 EJS_DEBUG_XX로 IndexedDB ROM 캐시를 안 씀
-      const res = await fetch('roms/' + G.rom, { cache: 'no-cache' });
-      if (!res.ok) { report(`ROM을 받지 못했습니다 (${res.status})`); return; }
-      const rom = new Uint8Array(await res.arrayBuffer());
-      M.FS.writeFile(romPath, rom);
-      report('');
-
-      if (PREVIEW) {
-        M.setVolume(0);
-        // a throwaway save path so the first screen never touches the real save
-        M.loadGame(romPath, '/preview.sav');
-        skipToTitle();
-        return;
-      }
-
-      const srv = await serverSave();
-      if (srv) {
-        M.FS.writeFile(savePath, srv);
-        lamp('ok');
-      } else if (srv === null) {
-        lamp('ok', '새 게임');
-        setTimeout(() => lamp('ok', ''), 3000);
-      } else {
-        lamp('fail', '서버에 연결되지 않아 이 기기의 세이브로 시작해요');
-      }
-      if (!M.loadGame(romPath)) { $('#msg').textContent = 'ROM을 불러오지 못했습니다'; return; }
-      bindInput();
-      playing = true;
-      sleep(document.hidden);
-      // what the server has (offline: this device's copy, which is what it will be compared with)
-      sent = srv || M.getSave()?.slice() || null;
-      let t = 0;
-      M.addCoreCallbacks({ saveDataUpdatedCallback: () => { clearTimeout(t); t = setTimeout(upload, 1000); } });
-      // a save the server does not have yet (played on this device while offline) goes up now
-      // (GB games: only a real save, not blank or leftover save RAM)
-      const local = M.getSave();
-      if (srv === null && local?.some((b) => b !== 0xff && b !== 0) && (!G.save || G.save.real(local))) upload(true);
-      $('#fadein').classList.add('off');
+      // layouts that write their own <canvas id="screen"> get the EmulatorJS box instead
+      const c = $('#screen');
+      if (c && c.tagName === 'CANVAS') { const d = document.createElement('div'); d.id = 'ejs'; d.style.cssText = 'width:100%;height:100%'; c.replaceWith(d); canvasEl = d; }
+      startGame();
     })();
-
-    // ---------- DS (EmulatorJS melonDS) ----------
-    // The core reads a press position in the canvas's own pixels (480 x 720 for the stacked screens), but the
-    // browser reports it in page pixels of the smaller drawn canvas, so the lower screen was out of reach.
-    // Presses on the canvas (finger or mouse) are taken here first and sent on as mouse events scaled to the
-    // canvas's own pixels; a finger becomes the left button, so the browser's own mouse copy is cancelled.
-    function ndsTouchFix() {
-      let down = false;
-      const cv = () => document.querySelector('#ejs canvas');
-      const send = (type, x, y) => {
-        const c = cv(), b = c.getBoundingClientRect();
-        const sx = c.width / b.width, sy = c.height / b.height;
-        c.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0, buttons: type === 'mouseup' ? 0 : 1,
-          clientX: b.left + (x - b.left) * sx, clientY: b.top + (y - b.top) * sy }));
-      };
-      const take = (e) => { e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault(); };
-      // the core looks once a frame: a quick tap is held at least 100 ms so it is not missed
-      let downAt = 0;
-      const up = (x, y) => setTimeout(() => send('mouseup', x, y), Math.max(0, 100 - (performance.now() - downAt)));
-      addEventListener('mousedown', (e) => { if (!e.isTrusted || e.target !== cv()) return; take(e); down = true; downAt = performance.now(); send('mousedown', e.clientX, e.clientY); }, { capture: true, passive: false });
-      addEventListener('mousemove', (e) => { if (!e.isTrusted || !cv() || (e.target !== cv() && !down)) return; take(e); send('mousemove', e.clientX, e.clientY); }, { capture: true, passive: false });
-      addEventListener('mouseup', (e) => { if (!e.isTrusted || !down) return; take(e); down = false; up(e.clientX, e.clientY); }, { capture: true, passive: false });
-      // a click on the canvas would make EmulatorJS lock the mouse pointer (relative motion) — not wanted here
-      addEventListener('click', (e) => { if (e.target === cv()) take(e); }, { capture: true, passive: false });
-      let tid = null;
-      addEventListener('touchstart', (e) => {
-        if (!e.isTrusted || tid !== null) return;
-        const t = [...e.changedTouches].find((t) => t.target === cv());
-        if (!t) return;
-        take(e); tid = t.identifier; send('mousemove', t.clientX, t.clientY); downAt = performance.now(); send('mousedown', t.clientX, t.clientY);
-      }, { capture: true, passive: false });
-      addEventListener('touchmove', (e) => {
-        const t = tid === null ? null : [...e.changedTouches].find((t) => t.identifier === tid);
-        if (!e.isTrusted || !t) return;
-        take(e); send('mousemove', t.clientX, t.clientY);
-      }, { capture: true, passive: false });
-      for (const ev of ['touchend', 'touchcancel']) addEventListener(ev, (e) => {
-        const t = tid === null ? null : [...e.changedTouches].find((t) => t.identifier === tid);
-        if (!e.isTrusted || !t) return;
-        take(e); tid = null; up(t.clientX, t.clientY);
-      }, { capture: true, passive: false });
-    }
 
     // app: the game already runs natively; here only buttons, the touch screen, and the save lamp
     function startApp() {
@@ -743,13 +618,13 @@
       document.addEventListener('visibilitychange', () => { if (!document.hidden) dispatchEvent(new Event('resize')); });
       addEventListener('error', (e) => { try { PokeApp.log(String(e.message)); } catch (_) {} });
     }
-    async function startNds() {
-      if (isNds) ndsTouchFix();
-      const srv = PREVIEW ? null : await serverSave();
+    // ---------- GB·GBA in the app (EmulatorJS mGBA) ----------
+    async function startGame() {
+      const srv = await serverSave();
       Object.assign(window, {
-        EJS_player: '#ejs', EJS_core: isNds ? 'melonds' : 'mgba', EJS_gameUrl: 'roms/' + G.rom, EJS_gameName: G.slot,
+        EJS_player: '#ejs', EJS_core: 'mgba', EJS_gameUrl: 'roms/' + G.rom, EJS_gameName: G.slot,
         EJS_pathtodata: 'ejs/data/', EJS_DEBUG_XX: true, EJS_startOnLoaded: true,
-        EJS_disableDatabases: true, EJS_volume: PREVIEW ? 0 : 1, EJS_color: G.c2, EJS_backgroundColor: '#000',
+        EJS_disableDatabases: true, EJS_volume: 1, EJS_color: G.c2, EJS_backgroundColor: '#000',
         EJS_Buttons: { playPause: false, restart: false, mute: false, settings: false, fullscreen: false, saveState: false,
                        loadState: false, screenRecord: false, gamepad: false, cheat: false, volume: false, saveSavFiles: false,
                        loadSavFiles: false, quickSave: false, quickLoad: false, screenshot: false, cacheManager: false,
@@ -758,11 +633,7 @@
       window.EJS_onGameStart = () => {
         const e = EJ(), gm = e.gameManager;
         report('');
-        // the core's default touch mode 'Mouse' moves a cursor by relative motion; 'Touch' presses where the finger
-        // (or click) is. Set here: EJS_defaultOptions did not reach the core when its settings menu is hidden.
-        if (isNds) try { gm.setVariable('melonds_touch_mode', 'Touch'); } catch (_) {}
         try { e.virtualGamepad && (e.virtualGamepad.style.display = 'none'); } catch (_) {}
-        if (PREVIEW) return;
         const path = gm.getSaveFilePath();
         // the web mGBA save can be longer than the core's save RAM (Gold/Silver clock after it): keep that tail and send it back with each save
         if (srv) { try { const n = gm.getSaveFile().length; if (n && srv.length > n) saveTail = srv.slice(n); } catch (_) {} }
@@ -778,8 +649,8 @@
           try { d = withTail(gm.getSaveFile()); } catch (_) {}
           if (!d || !d.length || d.every((b) => b === 0xff) || d.every((b) => b === 0)) return;
           if (sent && sent.length === d.length && sent.every((b, i) => b === d[i])) return;
-          if (G.save && sent && sameGameData(d, sent)) return;   // Gold/Silver scratch bank only (see upload)
-          uploadNds(d);
+          if (G.save && sent && sameGameData(d, sent)) return;   // Gold/Silver scratch bank only (see sameGameData)
+          uploadSave(d);
         }, 2000);
         bindInput();
         // frames per second actually run (EmulatorJS frame counter, every 2 s) — sent with a bug report
@@ -802,7 +673,7 @@
     }
     let saveTail = null;
     const withTail = (d) => { if (!d || !saveTail) return d; const o = new Uint8Array(d.length + saveTail.length); o.set(d); o.set(saveTail, d.length); return o; };
-    async function uploadNds(d) {
+    async function uploadSave(d) {
       lamp('busy');
       try {
         const r = await fetch(SAVE_URL, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: d.slice() });
@@ -811,42 +682,14 @@
       } catch (e) { lamp('fail', '서버에 연결 안 됨'); }
     }
 
-    function skipToTitle() {
-      const s = PREVIEW_SKIP[id];
-      let frames = 0;
-      M.setFastForwardMultiplier(8);
-      M.addCoreCallbacks({ videoFrameEndedCallback: () => {
-        frames++;
-        if (frames === s.frames) {
-          M.setFastForwardMultiplier(1);
-          M.buttonPress(s.button);
-          setTimeout(() => {
-            M.buttonUnpress(s.button);
-            setTimeout(() => parent.postMessage({ previewTitle: id }, location.origin), 400);
-            // a still of the title screen for the side slides of the first screen
-            setTimeout(() => {
-              try {
-                const name = `title_${id}.png`;
-                if (!M.screenshot(name)) return;
-                const png = M.FS.readFile(`${M.filePaths().screenshotsPath}/${name}`);
-                const fr = new FileReader();
-                fr.onload = () => parent.postMessage({ previewShot: id, png: fr.result }, location.origin);
-                fr.readAsDataURL(new Blob([png], { type: 'image/png' }));
-              } catch (e) {}
-            }, 1500);
-          }, 120);
-        }
-      } });
-    }
-
     // leaving the page (phone home button, another app, screen off) puts the game to sleep — no sound, no play — until it is back
     let playing = false, asleep = false;
     function sleep(on) {
       if (!playing || on === asleep) return;
       asleep = on;
       try {
-        if (EJSMODE) { const e = EJ(); if (e) { e.gameManager.toggleMainLoop(on ? 0 : 1); } }
-        else if (on) { M.pauseGame(); M.pauseAudio(); } else { M.resumeGame(); M.resumeAudio(); }
+        const e = EJ();
+        if (e) e.gameManager.toggleMainLoop(on ? 0 : 1);
       } catch (e) {}
     }
     document.addEventListener('visibilitychange', () => sleep(document.hidden));
@@ -858,8 +701,7 @@
 
     async function goHome() {
       if (APP) { PokeApp.home(); return; }
-      if (EJSMODE) { try { const e = EJ(); const d = withTail(e && e.gameManager.getSaveFile()); if (d && d.length && !(sent && sent.length === d.length && sent.every((b, i) => b === d[i]))) await uploadNds(d); } catch (e) {} }
-      else if (M) { try { const d = M.getSave(); if (d && d.length) await upload(); } catch (e) {} }
+      try { const e = EJ(); const d = withTail(e && e.gameManager.getSaveFile()); if (d && d.length && !(sent && sent.length === d.length && sent.every((b, i) => b === d[i]))) await uploadSave(d); } catch (e) {}
       location.href = './';
     }
     // ---------- bug report: picture of the screen + a short note (+ the current save) to the server ----------
@@ -868,21 +710,17 @@
       // Android app: the whole screen (device picture, buttons and the game), so layout problems can be reported too
       if (window.PokeApp && PokeApp.captureScreen) { try { const b = PokeApp.captureScreen(); if (b) return Uint8Array.from(atob(b), (c) => c.charCodeAt(0)); } catch (_) {} }
       if (APP) { const b = PokeApp.capture(); return b ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : null; }
-      if (EJSMODE) {   // the core's own screenshot is black with the GPU renderer — copy the drawn canvas right after a frame instead
-        const e = EJ();
-        if (!e) return null;
-        return await new Promise((res) => requestAnimationFrame(() => {
-          try { e.screenshot((blob) => blob.arrayBuffer().then((b) => res(new Uint8Array(b)), () => res(null)), 'canvas', 'png', 0); }
-          catch (_) { res(null); }
-        }));
-      }
-      const name = 'bug.png';
-      if (!M || !M.screenshot(name)) return null;
-      return M.FS.readFile(`${M.filePaths().screenshotsPath}/${name}`);
+      // the core's own screenshot is black with the GPU renderer — copy the drawn canvas right after a frame instead
+      const e = EJ();
+      if (!e) return null;
+      return await new Promise((res) => requestAnimationFrame(() => {
+        try { e.screenshot((blob) => blob.arrayBuffer().then((b) => res(new Uint8Array(b)), () => res(null)), 'canvas', 'png', 0); }
+        catch (_) { res(null); }
+      }));
     }
     function currentSave() {
       if (APP) { const b = PokeApp.save(); return b ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : null; }
-      try { if (EJSMODE) { const e = EJ(); return withTail(e && e.gameManager.getSaveFile()); } return M && M.getSave(); } catch (e) { return null; }
+      try { const e = EJ(); return withTail(e && e.gameManager.getSaveFile()); } catch (e) { return null; }
     }
     const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
     async function openBug() {
@@ -902,7 +740,7 @@
       $('#bugNote').textContent = '보내는 중…';
       const sv = currentSave();
       const body = { game: id, rom: G.rom, text, time: new Date().toISOString(), ua: navigator.userAgent,
-                     diag: (APP && PokeApp.diag ? PokeApp.diag() : '') + ` fps=${window.fpsNow ?? '-'} speed=x${SPEEDS[speedIdx]} ejs=${EJSMODE} css=${innerWidth}x${innerHeight} dpr=${devicePixelRatio} layout=${shellLayout} dev=${$("#dev").style.width}x${$("#dev").style.height} ${$("#dev").style.transform}`,
+                     diag: (APP && PokeApp.diag ? PokeApp.diag() : '') + ` fps=${window.fpsNow ?? '-'} speed=x${SPEEDS[speedIdx]} ejs=${!APP} css=${innerWidth}x${innerHeight} dpr=${devicePixelRatio} layout=${shellLayout} dev=${$("#dev").style.width}x${$("#dev").style.height} ${$("#dev").style.transform}`,
                      png: bugPng ? b64(bugPng) : null, save: sv && sv.length ? b64(sv) : null };
       try {
         const r = await fetch('api/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -928,12 +766,12 @@
     $('#bugCancel').addEventListener('click', closeBug);
     $('#bugSend').addEventListener('click', sendBug);
     $('#home').addEventListener('click', goHome);
-    $('#speed').addEventListener('click', () => (APP || M || EJ()) && nextSpeed());
+    $('#speed').addEventListener('click', () => (APP || EJ()) && nextSpeed());
     // the same two on the full-height body (built later, so listen on the document)
     document.addEventListener('click', (e) => {
       const t = e.target.closest && e.target.closest('#homeKey, #speedKey');
       if (!t) return;
-      if (t.id === 'homeKey') goHome(); else if (APP || M || EJ()) nextSpeed();
+      if (t.id === 'homeKey') goHome(); else if (APP || EJ()) nextSpeed();
     });
   </script>
 </body>

@@ -78,14 +78,17 @@
     - 다음 목표: 이벤트 플래그·배지로 이야기 순서의 다음 할 일 하나(`kr_guide.py` GOALS)
     - 도감 안내: 못 잡은 종마다 얻는 곳 — 야생·낚시·박치기·곤충채집·만남·선물·교환 중 가장 앞 지역, 없으면 배회·바위깨기·진화·알·통신 교환
     - 화면 시험: `tools/kr_guide/shot_gb.lua`(REA_repo `mgba-headless` 이미지, 새 게임 → 방에서 메뉴)
-- 웹은 개조판 여덟 판(옐로·골드·실버·루비·사파이어·파이어레드·리프그린·에메랄드, 한국어)을 mGBA 웹판으로 돌린다 — 아래 '웹에서 실행'
+- 포켓몬은 Poke Box 앱에서만 돌린다. 브라우저 실행은 지원·시험·고침 대상이 아니다(사용자 결정 12-22) — 아래 'Poke Box 앱의 화면과 서버'
 
 ## 빌드
 
 - Docker 이미지(한 번만): `docker build -t pokegold-build .build` — `.build/Dockerfile`은 git 밖(`.git/info/exclude`)
 - 빌드: `MSYS_NO_PATHCONV=1 docker run --rm -v "C:/Users/nojin/repos/pokegold:/src" pokegold-build make gold`
 
-## 웹에서 실행
+## Poke Box 앱의 화면과 서버
+
+- 앱(REA_repo `tools/ds_app/`)이 아래 페이지를 WebView로 연다. DS 판은 앱이 직접 돌리고 페이지는 몸체·버튼만, GB·GBA 판은 페이지 안 EmulatorJS mGBA로 돈다
+- 앱이 아닌 곳에서 열면 게임을 시작하지 않고 'Poke Box 앱에서 해 주세요'와 앱 받기(`app/pokemon-app.apk`)만 보인다
 
 - 접속: https://pokemon.3-35-233-70.sslip.io — 에이전트 타운과 같은 아이디·비밀번호, 스마트폰 세로 화면 기준
   - ssafy_schedule EC2(에이전트 타운과 공용)의 Caddy `pokemon.` 블록(예전 `gold.` 주소는 새 주소로 넘김) → 서비스 `pokegold-web`(127.0.0.1:8789, `tools/web_server.py`)
@@ -100,9 +103,9 @@
   - GBA 판 자체 몸체: SELECT·START는 A·B 위(세로·가로 모두 — 방향키 아래에 두면 엄지에 걸림, 사용자 결정)
   - 화면이 가려지면(휴대폰 홈 버튼·다른 앱·화면 꺼짐) 게임과 소리를 멈추고 돌아오면 이어서
   - 오른쪽 위: `판 선택`(세이브 올리고 첫 화면으로), 속도 `×1 → ×2 → ×3`(왼쪽 Shift도) — 빨라져도 소리는 그대로 나온다(mGBA)
-  - 키: 방향키, X=A, Z=B, Enter=Start, Tab=Select, A=L, S=R
-- 세이브: 판마다 서버 칸 하나(`api/save?slot=` — 골드 `kr`, 실버 `kr_silver`, 나머지는 판 이름), 게임이 저장하면 1초 뒤 올린다, 덮어쓸 때마다 이전 것을 `backups/`에 30개까지
-  - 서버에 닿지 않으면 그 브라우저(IndexedDB)에만 남고 전원 등이 빨강
-- 배포: `bash C:/Users/nojin/repos/pokegold/tools/deploy_ec2.sh` — 페이지·mGBA·여덟 ROM(골드·실버는 여기서 `kr_patch.py`로 다시 만들고, GBA 판은 `../pokefirered/.build/common15`의 보낸 빌드)·시작 화면 그림·곡(`web/title/`, 없으면 멈춘다)·틀 사진을 올리고 sha256을 맞춘다(세이브는 건드리지 않음). `--setup`은 처음 한 번(폴더·서비스·Caddy 블록)
-- 로컬 시험: ROM을 `web/roms/<판>.gba|gbc`에 두고(첫 화면은 `web/title/`) `python -X utf8 tools/web_server.py --web-dir web --data-dir <임시폴더> --port 8790`
-- 에뮬레이터: mGBA 2.6.0 웹판(`@thenick775/mgba-wasm`, MPL-2.0, `web/mgba/LICENSE.txt`) — 스레드를 써서 서버가 COOP·COEP 헤더를 붙인다(`web_server.py`)
+  - 키(앱에 자판을 꽂았을 때): 방향키, X=A, Z=B, Enter=Start, Tab=Select, A=L, S=R
+- 세이브: 판마다 서버 칸 하나(`api/save?slot=` — 골드 `kr`, 실버 `kr_silver`, 나머지는 판 이름), 게임이 저장하면 2초 안에 올린다, 덮어쓸 때마다 이전 것을 `backups/`에 30개까지
+  - 서버에 닿지 않으면 그 기기(IndexedDB)에만 남고 전원 등이 빨강
+- 배포: `bash C:/Users/nojin/repos/pokegold/tools/deploy_ec2.sh` — 페이지·GB·GBA 코어(`web/ejs/`)·ROM(골드·실버는 여기서 `kr_patch.py`로 다시 만들고, GBA 판은 `../pokefirered/.build/common15`의 보낸 빌드)·시작 화면 그림·곡(`web/title/`, 없으면 멈춘다)·틀 사진을 올리고 sha256을 맞춘다(세이브는 건드리지 않음). `--setup`은 처음 한 번(폴더·서비스·Caddy 블록)
+- 시험: `python -X utf8 tools/app_check.py --out .build/app_check`(앱 WebView와 같은 조건의 창 없는 크로미움 — 이어하기·저장·다시 켜기·버그 신고, DS 화면, 앱 밖에서 안 켜지는 것), 화면 겹침 `tools/ui_check.py`
+- GB·GBA 에뮬레이터: EmulatorJS 4.2.3 mGBA 코어(`web/ejs/`, `web/ejs/LICENSE.txt`)

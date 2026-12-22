@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Put the web player on the ssafy_schedule EC2 (shared with agent_town) at https://pokemon.3-35-233-70.sslip.io
-#   files: web pages + mGBA web core (web/mgba/) + the eight Korean mod ROMs (roms/<game>.gba|gbc:
+#   files: web pages of the Poke Box app (+ its GB·GBA core web/ejs/) + the eight Korean mod ROMs (roms/<game>.gba|gbc:
 #   Gold/Silver rebuilt here with tools/kr_patch.py, the GBA ones copied from the REA_repo builds in
 #   ../pokefirered/.build/common15) + the first screen's title stills and title music (web/title/, cut from
 #   the ROMs by tools/make_titles.py, not in git) + device frame photos if present (web/frames/*.webp,
@@ -31,7 +31,7 @@ SITE=pokemon.3-35-233-70.sslip.io
 PORT=8789
 
 # screen layout check first (tools/ui_check.py: bug key·notes·dialog·buttons not overlapping or off screen,
-# GB·GBA·DS × web·app × upright·sideways) — a FAIL stops the deploy; UI_CHECK=0 skips it (ROM-only deploys)
+# GB·GBA·DS in the app × upright·sideways, browser = 'use the app' card) — a FAIL stops the deploy; UI_CHECK=0 skips it (ROM-only deploys)
 if [ "${UI_CHECK:-1}" != 0 ] && [ "${1:-}" != --setup ]; then
   python -X utf8 tools/ui_check.py --out .build/ui_check > /dev/null 2>&1 || { echo "ui_check FAIL — .build/ui_check/ui_check.txt"; grep FAIL .build/ui_check/ui_check.txt; exit 1; }
   echo "ui_check ok"
@@ -40,7 +40,6 @@ fi
 B=../pokefirered/.build/hatch/build
 # "local file|path under /srv/pokegold/web"
 PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|favicon.svg"
-       "web/mgba/mgba.js|mgba/mgba.js" "web/mgba/mgba.wasm|mgba/mgba.wasm" "web/mgba/LICENSE.txt|mgba/LICENSE.txt"
        "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.7.gbc|roms/yellow.gbc"
        ".build/kr/pokegold_kr.gbc|roms/gold.gbc" ".build/kr/pokesilver_kr.gbc|roms/silver.gbc"
        "$B/ruby/ruby_kr_mod_2.2.3.gba|roms/ruby.gba" "$B/sapphire/sapphire_kr_mod_2.2.4.gba|roms/sapphire.gba"
@@ -55,7 +54,7 @@ PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|fa
        "../REA_repo/.build/gen5/out/white_kr_mod_0.1.6.nds|roms/white.nds" "web/title/white.png|title/white.png"
        "../REA_repo/.build/gen5/out/black2_kr_mod_0.1.12.nds|roms/black2.nds" "web/title/black2.png|title/black2.png"
        "../REA_repo/.build/gen5/out/white2_kr_mod_0.1.12.nds|roms/white2.nds" "web/title/white2.png|title/white2.png")
-# DS core (EmulatorJS + melonDS, web/ejs/): every file at the same path
+# GB·GBA core for the app's WebView (EmulatorJS + mGBA, web/ejs/): every file at the same path
 while IFS= read -r f; do PAIRS+=("$f|${f#web/}"); done < <(find web/ejs -type f | sort)
 for g in yellow gold silver ruby sapphire firered leafgreen emerald; do  # DS(diamond·pearl·platinum): picture only (no title music yet)
   PAIRS+=("web/title/$g.png|title/$g.png" "web/title/$g.m4a|title/$g.m4a")
@@ -119,10 +118,10 @@ REMOTE
 fi
 
 for pr in "${PAIRS[@]}"; do [ -f "${pr%%|*}" ] || { echo "missing: ${pr%%|*} (title files: python -X utf8 tools/make_titles.py)"; exit 1; }; done
-ssh "${O[@]}" "$H" "mkdir -p /srv/pokegold/web/mgba /srv/pokegold/web/roms /srv/pokegold/web/frames /srv/pokegold/web/title $(find web/ejs -type d | sed 's|^web/|/srv/pokegold/web/|' | xargs) \
+ssh "${O[@]}" "$H" "mkdir -p /srv/pokegold/web/roms /srv/pokegold/web/frames /srv/pokegold/web/title $(find web/ejs -type d | sed 's|^web/|/srv/pokegold/web/|' | xargs) \
   && find /srv/pokegold -name '*.new' -type f -delete"
 # server sha256 list (names relative to web/, plus web_server.py) — also used for the check at the end
-SUMS='cd /srv/pokegold/web && { sha256sum *.* mgba/* roms/* title/* 2>/dev/null; find ejs -type f -exec sha256sum {} +; { ls frames/* >/dev/null 2>&1 && sha256sum frames/*; }; cd .. && sha256sum web_server.py; } || true'
+SUMS='cd /srv/pokegold/web && { sha256sum *.* roms/* title/* 2>/dev/null; find ejs -type f -exec sha256sum {} +; { ls frames/* >/dev/null 2>&1 && sha256sum frames/*; }; cd .. && sha256sum web_server.py; } || true'
 REMOTE_SUMS=$(ssh "${O[@]}" "$H" "$SUMS")
 CUR=""   # the .new on the server right now (removed if the run stops before its mv)
 cleanup() { if [ -n "$CUR" ]; then ssh "${O[@]}" "$H" "rm -f '$CUR'" || true; echo "stopped: removed $CUR on the server"; fi; }
