@@ -46,7 +46,7 @@ PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|fa
        "$B/ruby/ruby_kr_mod_2.2.3.gba|roms/ruby.gba" "$B/sapphire/sapphire_kr_mod_2.2.4.gba|roms/sapphire.gba"
        "$B/fr/firered_kr_mod_2.2.0.gba|roms/firered.gba" "$B/lg/leafgreen_kr_mod_2.2.0.gba|roms/leafgreen.gba"
        "$B/em/emerald_kr_mod_2.3.1.gba|roms/emerald.gba"
-       "../REA_repo/.build/gen4/coins/platinum_kr_mod_0.1.25.nds|roms/platinum.nds" "web/title/platinum.png|title/platinum.png"
+       "../REA_repo/.build/gen4/pt_key/platinum_kr_mod_0.1.28.nds|roms/platinum.nds" "web/title/platinum.png|title/platinum.png"
        "../REA_repo/.build/gen4/hg/head/heartgold_kr_mod_0.1.26.nds|roms/heartgold.nds" "web/title/heartgold.png|title/heartgold.png"
        "../REA_repo/.build/gen4/hg/head/soulsilver_kr_mod_0.1.26.nds|roms/soulsilver.nds" "web/title/soulsilver.png|title/soulsilver.png"
        "../REA_repo/.build/gen4/dp/key/diamond_kr_mod_0.1.26.nds|roms/diamond.nds" "web/title/diamond.png|title/diamond.png"
