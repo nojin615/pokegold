@@ -236,6 +236,22 @@ def patch_egg_fast(r):
     r.put("egg: roll always succeeds", off, r.d[off:off + 5], [])
 
 
+def patch_egg_hatch(r):
+    # Any egg hatches within 50 steps of being received (user decision 12-22, every mod version, day-care and gift eggs, eggs
+    # already in the party too). Original: CountStep calls DoEggStep once every 256 steps (wStepCount == $80); DoEggStep takes 1
+    # off each egg's cycle count (the happiness byte, 5-120 by species) and stops at the first one that reaches 0.
+    # CountStep: ld a,[wStepCount] / cp $80 / jr nz,.skip_egg / farcall DoEggStep  -> call it on every step
+    off = r.find("egg hatch step", "FA ?? ?? FE 80 20 ?? 3E ?? 21 ?? ?? CF 20 ??")
+    r.put("egg hatch: every step", off + 3, r.d[off + 3:off + 7], [])
+    # DoEggStep: dec [hl] / jr nz,.next / ld a,1 / and a / ret  -> call EggHatchCap / jr nz,.next / dec a (0 -> nz) / ret
+    # The cap is 46 before the first step: 46 steps for one egg, and five eggs together still finish by step 50 (each hatch
+    # costs the eggs behind it one step). Same rule as gen 3 and 4 (REA_repo tools/platinum_kr/egg_hatch.py).
+    off = r.find("DoEggStep", "11 ?? ?? 21 ?? ?? 0E 00 1A 13 FE FF C8 FE FD 20 ?? 35 20 04 3E 01 A7 C9") + 17
+    cap = alloc_tail(r, "EggHatchCap", off // 0x4000, lambda org: bytes([
+        0x7E, 0xFE, 46, 0x38, 0x02, 0x3E, 46, 0x3D, 0x77, 0xC9]))   # ld a,[hl] / cp 46 / jr c,+2 / ld a,46 / dec a / ld [hl],a / ret
+    r.put("egg hatch: cap 46", off, r.d[off:off + 7], [0xCD, *lo_hi(cap), 0x20, 0x02, 0x3D, 0xC9])
+
+
 def patch_sure_hit(r):
     # BattleCommand_CheckHit: call .XAccuracy / ret nz / ld a,BATTLE_VARS_MOVE_EFFECT / call GetBattleVar / cp EFFECT_ALWAYS_HIT / ret z
     off = r.find("sure hit", "CD ?? ?? C0 3E ?? CD ?? ?? FE ?? C8")
@@ -1320,6 +1336,7 @@ def main():
     patch_shiny(r)
     patch_breed_dvs(r)
     patch_egg_fast(r)
+    patch_egg_hatch(r)
     patch_exp(r)
     patch_sure_hit(r)
     wild_start = patch_wild_src(r, en_rom, en_sym, version, args.repo)
