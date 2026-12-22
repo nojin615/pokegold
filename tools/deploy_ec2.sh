@@ -37,7 +37,7 @@ if [ "${UI_CHECK:-1}" != 0 ] && [ "${1:-}" != --setup ]; then
   echo "ui_check ok"
 fi
 
-B=../pokefirered/.build/key_items/build
+B=../pokefirered/.build/hatch/build
 # "local file|path under /srv/pokegold/web"
 PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|favicon.svg"
        "web/mgba/mgba.js|mgba/mgba.js" "web/mgba/mgba.wasm|mgba/mgba.wasm" "web/mgba/LICENSE.txt|mgba/LICENSE.txt"
