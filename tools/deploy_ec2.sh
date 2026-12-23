@@ -40,19 +40,19 @@ if [ "${UI_CHECK:-1}" != 0 ] && [ "${1:-}" != --setup ]; then
   echo "ui_check ok"
 fi
 
-B=../pokefirered/.build/shop_text/build
+B=../pokefirered/.build/evo_shop/build
 # "local file|path under /srv/pokegold/web"
 PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|favicon.svg"
-       "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.8.gbc|roms/yellow.gbc"
+       "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.9.gbc|roms/yellow.gbc"
        ".build/kr/pokegold_kr.gbc|roms/gold.gbc" ".build/kr/pokesilver_kr.gbc|roms/silver.gbc"
        "$B/ruby/ruby_kr_mod_2.2.3.gba|roms/ruby.gba" "$B/sapphire/sapphire_kr_mod_2.2.4.gba|roms/sapphire.gba"
        "$B/fr/firered_kr_mod_2.2.0.gba|roms/firered.gba" "$B/lg/leafgreen_kr_mod_2.2.0.gba|roms/leafgreen.gba"
        "$B/em/emerald_kr_mod_2.3.1.gba|roms/emerald.gba"
-       "../REA_repo/.build/gen4/pt_hatch/platinum_kr_mod_0.1.31.nds|roms/platinum.nds" "web/title/platinum.png|title/platinum.png"
-       "../REA_repo/.build/gen4/hg/time/heartgold_kr_mod_0.1.31.nds|roms/heartgold.nds" "web/title/heartgold.png|title/heartgold.png"
-       "../REA_repo/.build/gen4/hg/time/soulsilver_kr_mod_0.1.31.nds|roms/soulsilver.nds" "web/title/soulsilver.png|title/soulsilver.png"
-       "../REA_repo/.build/gen4/dp/hatch/diamond_kr_mod_0.1.30.nds|roms/diamond.nds" "web/title/diamond.png|title/diamond.png"
-       "../REA_repo/.build/gen4/dp/hatch/pearl_kr_mod_0.1.30.nds|roms/pearl.nds" "web/title/pearl.png|title/pearl.png"
+       "../REA_repo/.build/gen4/pt_evo/platinum_kr_mod_0.1.32.nds|roms/platinum.nds" "web/title/platinum.png|title/platinum.png"
+       "../REA_repo/.build/gen4/hg/evo/heartgold_kr_mod_0.1.32.nds|roms/heartgold.nds" "web/title/heartgold.png|title/heartgold.png"
+       "../REA_repo/.build/gen4/hg/evo/soulsilver_kr_mod_0.1.32.nds|roms/soulsilver.nds" "web/title/soulsilver.png|title/soulsilver.png"
+       "../REA_repo/.build/gen4/dp/evo/diamond_kr_mod_0.1.31.nds|roms/diamond.nds" "web/title/diamond.png|title/diamond.png"
+       "../REA_repo/.build/gen4/dp/evo/pearl_kr_mod_0.1.31.nds|roms/pearl.nds" "web/title/pearl.png|title/pearl.png"
        "../REA_repo/.build/gen5/close/black_kr_mod_0.1.16.nds|roms/black.nds" "web/title/black.png|title/black.png"
        "../REA_repo/.build/gen5/close/white_kr_mod_0.1.16.nds|roms/white.nds" "web/title/white.png|title/white.png"
        "../REA_repo/.build/gen5/close/black2_kr_mod_0.1.21.nds|roms/black2.nds" "web/title/black2.png|title/black2.png"
