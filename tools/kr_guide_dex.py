@@ -247,6 +247,11 @@ def build(f, names, enc, asc, items, version, sections_of, name_of, method_note,
                 lines.append(("text", first + b"\x7f" + how[0]))
             else:
                 lines += [("text", first)] + [("text", enc("  ") + h) for h in how]
+        by_item = {args[0] for _, _, kind, args in evolved if kind == 2 or kind == 3 and args[0] != 0xFF}
+        if by_item:      # 도구로 진화: 사는 곳 한 줄(다른 세대 공략과 같게)
+            from kr_patch import EVO_MART_ITEMS   # 금빛시티 3층·무지개시티 5층 목록
+            assert by_item <= set(EVO_MART_ITEMS), (sp, by_item)
+            lines.append(("text", enc(" 도구: 금빛·무지개시티 백화점")))
         rest = other.get(sp, {}).get("그 밖", [])
         if sp not in wild and sp not in other and sp not in pre:     # 베이비: 진화형을 맡겨 알로만
             parent = next((t for *_, t in evo[sp] if t in wild or t in other), evo[sp][0][2])

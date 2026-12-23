@@ -367,7 +367,7 @@ def menu(g, r):
         r.expect(f"메뉴 {cursor + 1}", [None, None, *rows, None])
 
     def clock(name, cursor, day, time):
-        texts = ["아침으로 (7시)", "낮으로 (12시)", "밤으로 (22시)", "요일 바꾸기 (다음 날)"]
+        texts = ["아침으로", "낮으로", "밤으로", "다음 요일로"]
         rows = [frame((4, g.enc(t)), *([(2, b"\xed")] if k == cursor else [])) for k, t in enumerate(texts)]
         now = frame((3, g.enc("지금")), (7, g.enc(days[day])), (13, g.asc(time[:2])), (15, b"\x9c"), (16, g.asc(time[3:])))
         r.expect(name, [None, None, now, None, *rows, None])

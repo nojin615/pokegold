@@ -257,7 +257,7 @@ OpenPage:                              ; a = page
 	dw PageWild, PageLegends, PageGoal, PageDex, PageTown, PageTime
 
 ; 시간·요일 (user 12-01): the in-game weekday and time, and four choices — 아침(7시) / 낮(12시) / 밤(22시) keep the weekday and
-; set that hour (minutes 0), 요일 바꾸기 moves to the next weekday and keeps the time. Through the game's clock setting:
+; set that hour (minutes 0), 다음 요일로 moves to the next weekday and keeps the time. Through the game's clock setting:
 ; wStringBuffer2 = weekday, hour, minute, second -> InitTime (the device clock stays). The field colours follow at the next map draw.
 PageTime:
 	ld c, 0

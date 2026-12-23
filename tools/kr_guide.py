@@ -496,6 +496,9 @@ TOWN_TRAINERS = {"FALKNER": "비상", "BUGSY": "호일", "WHITNEY": "꼭두", "M
 TOWN_LABEL = {"mart": "상점", "leader": "관장 ", "elite": "사천왕 ", "champion": "챔피언 ", "namerater": "이름 평가",
               "daycare": "키우미집", "deleter": "기술 삭제", "kurt": "볼 만들기", "haircut": "이발(친밀도)", "egg": "알 선물"}
 
+# 진화 도구 점원(kr_patch.patch_evo_mart): 맵 → 점원 자리. 금빛시티 3층은 점원이 하나라 상점 줄을 바꾸고, 무지개시티 5층은 왼쪽이 영양제라 한 줄 더한다
+EVO_MART = {"GoldenrodDeptStore3F": None, "CeladonDeptStore5F": "백화점 5층 오른쪽 점원"}
+
 
 def item_names(d):
     """item id -> raw name (the NamesPointers item entry — kr_patch patch_ungchwi moves the table)"""
@@ -543,6 +546,12 @@ def town_rows(f, names, enc, single):
         else:
             what = enc(TOWN_LABEL[k])
         where = enc("  " + (r["where"] or "이 근처"))
+        if k == "mart" and r["map"] in EVO_MART:
+            at = EVO_MART[r["map"]]
+            rows = by_lm.setdefault(f.landmark_of[(g, n)], [])
+            rows += [("text", what, where)] if at else []
+            rows.append(("text", enc("상점 진화 도구"), enc("  " + at) if at else where))
+            continue
         by_lm.setdefault(f.landmark_of[(g, n)], []).append(("text", what, where))
     return {lm: list(dict.fromkeys(rows)) for lm, rows in by_lm.items()}
 
@@ -710,7 +719,7 @@ def build_data(f, enc, wild_banks):
         "TxtMenuItems": "이 맵 출현\n전설·환상\n다음 목표\n도감 안내\n마을 소개\n시간·요일",
         "TxtTimeTitle": "시간·요일",
         "TxtTimeNow": "지금",
-        "TxtTimeItems": "아침으로 (7시)\n낮으로 (12시)\n밤으로 (22시)\n요일 바꾸기 (다음 날)",
+        "TxtTimeItems": "아침으로\n낮으로\n밤으로\n다음 요일로",
         "TxtDay0": "일요일",
         "TxtDay1": "월요일",
         "TxtDay2": "화요일",
