@@ -40,7 +40,7 @@ if [ "${UI_CHECK:-1}" != 0 ] && [ "${1:-}" != --setup ]; then
   echo "ui_check ok"
 fi
 
-B=../pokefirered/.build/evo_shop/build
+B=../pokefirered/.build/ruby1230c/build
 # "local file|path under /srv/pokegold/web"
 PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|favicon.svg"
        "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.10.gbc|roms/yellow.gbc"
