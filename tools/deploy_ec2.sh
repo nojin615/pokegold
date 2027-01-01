@@ -40,23 +40,23 @@ if [ "${UI_CHECK:-1}" != 0 ] && [ "${1:-}" != --setup ]; then
   echo "ui_check ok"
 fi
 
-B=../pokefirered/.build/ruby1230c/build
+B=../pokefirered/.build/candy0101/build
 # "local file|path under /srv/pokegold/web"
 PAIRS=("web/index.html|index.html" "web/play.html|play.html" "web/favicon.svg|favicon.svg"
-       "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.10.gbc|roms/yellow.gbc"
+       "../REA_repo/.build/yellow_gb/out/pokemon_yellow_gb_kr_0.1.11.gbc|roms/yellow.gbc"
        ".build/kr/pokegold_kr.gbc|roms/gold.gbc" ".build/kr/pokesilver_kr.gbc|roms/silver.gbc"
-       "$B/ruby/ruby_kr_mod_2.2.3.gba|roms/ruby.gba" "$B/sapphire/sapphire_kr_mod_2.2.4.gba|roms/sapphire.gba"
-       "$B/fr/firered_kr_mod_2.2.0.gba|roms/firered.gba" "$B/lg/leafgreen_kr_mod_2.2.0.gba|roms/leafgreen.gba"
-       "$B/em/emerald_kr_mod_2.3.1.gba|roms/emerald.gba"
+       "$B/ruby/ruby_kr_mod_2.2.4.gba|roms/ruby.gba" "$B/sapphire/sapphire_kr_mod_2.2.5.gba|roms/sapphire.gba"
+       "$B/fr/firered_kr_mod_2.2.1.gba|roms/firered.gba" "$B/lg/leafgreen_kr_mod_2.2.1.gba|roms/leafgreen.gba"
+       "$B/em/emerald_kr_mod_2.3.2.gba|roms/emerald.gba"
        "../REA_repo/.build/gen4/pt_0101/platinum_kr_mod_0.1.33.nds|roms/platinum.nds" "web/title/platinum.png|title/platinum.png"
        "../REA_repo/.build/gen4/hg/r0101/heartgold_kr_mod_0.1.36.nds|roms/heartgold.nds" "web/title/heartgold.png|title/heartgold.png"
        "../REA_repo/.build/gen4/hg/r0101/soulsilver_kr_mod_0.1.36.nds|roms/soulsilver.nds" "web/title/soulsilver.png|title/soulsilver.png"
        "../REA_repo/.build/gen4/dp/r0101/diamond_kr_mod_0.1.32.nds|roms/diamond.nds" "web/title/diamond.png|title/diamond.png"
        "../REA_repo/.build/gen4/dp/r0101/pearl_kr_mod_0.1.32.nds|roms/pearl.nds" "web/title/pearl.png|title/pearl.png"
-       "../REA_repo/.build/gen5/close/black_kr_mod_0.1.16.nds|roms/black.nds" "web/title/black.png|title/black.png"
-       "../REA_repo/.build/gen5/close/white_kr_mod_0.1.16.nds|roms/white.nds" "web/title/white.png|title/white.png"
-       "../REA_repo/.build/gen5/close/black2_kr_mod_0.1.21.nds|roms/black2.nds" "web/title/black2.png|title/black2.png"
-       "../REA_repo/.build/gen5/close/white2_kr_mod_0.1.21.nds|roms/white2.nds" "web/title/white2.png|title/white2.png")
+       "../REA_repo/.build/gen5/r0101/black_kr_mod_0.1.17.nds|roms/black.nds" "web/title/black.png|title/black.png"
+       "../REA_repo/.build/gen5/r0101/white_kr_mod_0.1.17.nds|roms/white.nds" "web/title/white.png|title/white.png"
+       "../REA_repo/.build/gen5/r0101b/black2_kr_mod_0.1.22.nds|roms/black2.nds" "web/title/black2.png|title/black2.png"
+       "../REA_repo/.build/gen5/r0101b/white2_kr_mod_0.1.22.nds|roms/white2.nds" "web/title/white2.png|title/white2.png")
 # GB·GBA core for the app's WebView (EmulatorJS + mGBA, web/ejs/): every file at the same path
 while IFS= read -r f; do PAIRS+=("$f|${f#web/}"); done < <(find web/ejs -type f | sort)
 for g in yellow gold silver ruby sapphire firered leafgreen emerald; do  # DS(diamond·pearl·platinum): picture only (no title music yet)
