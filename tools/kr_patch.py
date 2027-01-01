@@ -568,7 +568,8 @@ def patch_catch(r):
 
 
 # ---- mod parity (user request 2026-11-17): evolution item shop, like the 3rd/4th-generation mods ----
-EVO_MART_ITEMS = [0x16, 0x18, 0x17, 0x22, 0x08, 0xA9,   # Fire, Water, Thunder, Leaf, Moon, Sun stones
+EVO_MART_ITEMS = [0x20,                                 # Rare Candy first (user 2027-01-01, every shipped game): 4800, the item's own price
+                  0x16, 0x18, 0x17, 0x22, 0x08, 0xA9,   # Fire, Water, Thunder, Leaf, Moon, Sun stones
                   0x52, 0x8F, 0x97, 0xAC,               # King's Rock, Metal Coat, Dragon Scale, Up-Grade
                   0xC0,                                 # TM02 Headbutt (user 12-01: Headbutt TM for sale in the games where trees shake)
                   0xC7]                                 # TM08 Rock Smash (user 12-07: a TM here, not an HM, so it must be buyable;
@@ -589,7 +590,7 @@ def patch_evo_mart(r):
     new = r.alloc("evo mart: list", bank, lambda org: lst)
     r.put("evo mart: pointer", ptr, r.d[ptr:ptr + 2], lo_hi(new))
     # Celadon Dept. Store 5F right clerk (X items) sells the same list (user 12-01: "with department stores in two regions, the
-    # same in both"; approved 12-07) - the left clerk's vitamins stay. wCurMartItems holds 15 bytes: 12 items + end fit.
+    # same in both"; approved 12-07) - the left clerk's vitamins stay. wCurMartItems holds 15 bytes: 13 items + end fit.
     c1 = r.find("evo mart: Celadon 5F vitamins", "05 1A 1B 1C 1D 1F FF")
     c2 = r.find("evo mart: Celadon 5F X items", "07 21 29 2C 31 33 34 35 FF")
     a1, a2 = gb_addr(c1), gb_addr(c2)
@@ -599,6 +600,76 @@ def patch_evo_mart(r):
     a = r.find("item attributes", "34 08 00 00 ?? ?? ?? 34 08 00 00 ?? ?? ?? 34 08 00 00 ?? ?? ??")
     moon = a - (0x16 - 0x08) * 7
     r.put("evo mart: moon stone price", moon, r.d[moon:moon + 2], lo_hi(2100))
+    candy = a + (0x20 - 0x16) * 7
+    assert r.d[candy:candy + 2] == bytes(lo_hi(4800)), "evo mart: Rare Candy price"
+
+
+# ---- coins (user 2027-01-01): the coin case holds 65535 (2 bytes, shown in 5 digits) and the two Game Corner clerks
+# (Goldenrod, Celadon - one shared std script) sell one thing: fill the case to 65535 for 50, instead of 50 for 1000 / 500 for 10000.
+COIN_PRICE, COIN_MAX = 50, 0xFFFF
+
+
+def patch_coins(r):
+    # GiveCoins: the sum may pass 65535 (script giving 65535 to a part-filled case) - AddFunds returns the carry, then store FFFF
+    o = r.find("coins: GiveCoins", "3E 02 11 2D D6 CD D2 62 3E 02 01 0A 63 CD 8A 62 38 0A 21 0A 63 2A 12 13 2A 12 37 C9 A7 C9 27 0F")
+    r.put("coins: GiveCoins", o + 8, r.d[o + 8:o + 32], [0xD0, 0x3E, 0xFF, 0x12, 0x13, 0x12, 0x37, 0xC9])   # ret nc / ld a,$ff / store twice / scf / ret
+    # the games stop paying at the cap: slots (de), card flip (wCoins)
+    o = r.find("coins: slots cap", "7A FE 27 38 07 7B FE 0F 38 02 37 C9")
+    r.put("coins: slots cap high", o + 2, [0x27], [0xFF])
+    r.put("coins: slots cap low", o + 7, [0x0F], [0xFF])
+    o = r.find("coins: card flip cap", "FA 2D D6 FE 27 38 0D 28 02 18 07 FA 2E D6 FE 0F 38 02 37 C9")
+    r.put("coins: card flip cap high", o + 4, [0x27], [0xFF])
+    r.put("coins: card flip cap low", o + 15, [0x0F], [0xFF])
+    # five digits, one tile further left (slots: the tile after the number is free, so it keeps its place)
+    for name, pat, at, x in (("case window", "11 2D D6 01 04 02 21 D6 C3 CD", 7, -1), ("money and coins window", "11 2D D6 01 04 02 21 FE C3 CD", 7, -1),
+                             ("slots", "21 B9 C3 11 2D D6 01 04 82 CD", 1, 0), ("card flip", "21 EF C4 11 2D D6 01 04 82 CD", 1, -1)):
+        o = r.find(f"coins: {name}", pat)
+        d = r.d.index(bytes([0x01, 0x04]), o)
+        r.put(f"coins: {name} digits", d + 1, [4], [5])
+        r.put(f"coins: {name} place", o + at, r.d[o + at:o + at + 1], [r.d[o + at] + x])
+    o = r.find("coins: case text", "09 2D D6 24 00 01 13 5E")   # text_decimal wCoins, 2, 4
+    r.put("coins: case text digits", o + 3, [0x24], [0x25])
+    enc = charmap(r.d)
+    o = r.find("coins: case description", enc("9999개까지 지닐").hex(" "))   # item description: moved to the bank's tail (one letter longer)
+    bank, s = o // 0x4000, r.d.rindex(0x50, 0, o) + 1
+    text = bytes(r.d[s:r.d.index(0x50, o) + 1]).replace(enc("9999개"), enc(f"{COIN_MAX}개"))
+    ptr = [i for i in range(bank * 0x4000, bank * 0x4000 + 0x200, 2) if r.d[i:i + 2] == bytes(lo_hi(gb_addr(s)))]
+    assert len(ptr) == 1, "coins: case description pointer"
+    r.put("coins: case description", ptr[0], lo_hi(gb_addr(s)), lo_hi(alloc_tail(r, "coins: case description", bank, lambda org: text)))
+    # Celadon Game Corner: the man who gives 18 coins refuses only a full case (checkcoins 9998, have more)
+    o = r.find("coins: Celadon 18 coins", "27 0E 27 06 00")
+    r.put("coins: Celadon 18 coins", o + 1, [0x0E, 0x27], lo_hi(COIN_MAX - 1))
+    # the clerks' std script: .Buy50 sells the fill, .Buy500 is gone, menu of two lines
+    o = r.find("coins: clerk script", "06 01 4B 45 06 02 6E 45 03 9D 45 27 DD 26 06 00 97 45 24 00 00 03 E8 06 02 91 45 25 32 00 23 00 00 03 E8 "
+               "86 85 22 00 4D 58 4F 54 03 38 45")
+    bank, pt = o // 0x4000, lambda a: o - o % 0x4000 + a - 0x4000
+    intro = bytes(r.d[pt(0x4F0D):pt(0x4F58)])       # ...동전 말입니까? / 50개 1000원 되겠습니다! / 동전을 구입하시겠습니까?
+    bought = bytes(r.d[pt(0x4F58):pt(0x4F80)])      # 네! 감사합니다! / 동전 50개 받으세요!
+    old1, old2 = enc("50개 1000원"), enc("50개 받")
+    assert intro.count(old1) == 1 and bought.count(old2) == 1, "coins: clerk text"
+    intro = intro.replace(old1, enc(f"{COIN_MAX}개 {COIN_PRICE}원"))
+    bought = bought.replace(old2, enc(f"{COIN_MAX}개까지 받"))
+    intro_at = alloc_tail(r, "coins: clerk intro text", bank, lambda org: intro)
+    bought_at = alloc_tail(r, "coins: clerk bought text", bank, lambda org: bought)
+    say = r.find("coins: clerk intro", "4D 0D 4F 0F 4F 00 50 A3 45 59 51 06 01")
+    r.put("coins: clerk intro", say + 1, [0x0D, 0x4F], lo_hi(intro_at))
+    r.put("coins: clerk script", o + 4, r.d[o + 4:o + 8], [0x03, *lo_hi(0x459D), 0x00])   # anything but line 1: cancel (the last byte is never read)
+    buy = o + 11
+    r.put("coins: clerk full check", buy + 1, [0xDD, 0x26], lo_hi(COIN_MAX - 1))
+    r.put("coins: clerk price check", buy + 9, [0x00, 0x03, 0xE8], [0, 0, COIN_PRICE])
+    r.put("coins: clerk gives", buy + 17, [0x32, 0x00], lo_hi(COIN_MAX))
+    r.put("coins: clerk takes", buy + 21, [0x00, 0x03, 0xE8], [0, 0, COIN_PRICE])
+    r.put("coins: clerk bought", buy + 29, [0x58, 0x4F], lo_hi(bought_at))
+    m = pt(0x45A3)                                  # menu: box bottom row 12 -> 10, three lines -> two
+    old = bytes(r.d[pt(0x45AB):pt(0x45AB) + 2])
+    assert old == bytes([0x80, 3]), "coins: clerk menu data"
+    line = enc(f"{COIN_MAX}개") + bytes([0x7F]) + enc(f"{COIN_PRICE}원") + b"\x50"
+    quit_at = pt(0x45C7)
+    end = bytes(r.d).index(b"\x50", quit_at) + 1
+    menu = bytes([0x80, 2]) + line + bytes(r.d[quit_at:end])
+    assert r.d[m + 3] == 0x0C, "coins: clerk menu box"
+    r.put("coins: clerk menu box", m + 3, [0x0C], [0x0A])
+    r.put("coins: clerk menu lines", pt(0x45AB), r.d[pt(0x45AB):end], menu)
 
 
 # Route 29 grass: three repeated slots per time of day become the three Johto starters (like the 3rd/4th-generation
@@ -1357,6 +1428,7 @@ def main():
     patch_happiness(r)
     patch_fossil_gift(r)
     patch_evo_mart(r)
+    patch_coins(r)
     patch_route29_starters(r)
     patch_route1_kanto_starters(r)
     patch_trade_shiny(r)

@@ -54,9 +54,9 @@ def main():
         sym = {p[1]: int(p[0].split(":")[1], 16) for p in (l.split() for l in (REPOS / f"pokegold/{a.en}.sym").read_text().splitlines())
                if len(p) == 2 and ":" in p[0] and not p[0].startswith(";")}
         items, tms = (D.find_ram(en, d, sym[k]) for k in ("wNumItems", "wTMsHMs"))
-        env2 = ["-e", f"ITEMS={items:04x}", "-e", f"TMS={tms:04x}"]
-    # --buy: (clerk, DOWN presses to the item, what bag.txt must contain) — new game money 3000 covers one of each
-    BUY = {"firestone": (0, "16:1"), "tm02": (10, "TM02:1"), "tm08": (11, "TM08:1")}
+        env2 = ["-e", "COINS=0", "-e", "MONEY=10000", "-e", f"ITEMS={items:04x}", "-e", f"TMS={tms:04x}"]
+    # --buy: (clerk, DOWN presses to the item, what bag.txt must contain) — new game money 3000 covers one of each; the Rare Candy (4800) gets money from the test
+    BUY = {"firestone": (1, "16:1"), "tm02": (11, "TM02:1"), "tm08": (12, "TM08:1"), "candy": (0, "20:1")}
 
     def run(clerk):
         clerk, buy = clerk.split("+") if "+" in clerk else (clerk, None)
@@ -70,7 +70,7 @@ def main():
         (out / "test.gbc").write_bytes(t)
         rel = f"/repos/pokegold/.build/mart_shots/{a.name}_{clerk}/"
         # 아래쪽 점원: 도착하면 아래를 보고 있어 도착 직전의 A가 바로 말을 건다 — 메뉴가 뜬 뒤 A 한 번(사다)만 누른다
-        keys = ",".join((["SELECT", "A", "SELECT", "SELECT"] if face == "DOWN" else [face, "A", "A", "A"]) + ["DOWN"] * 12)
+        keys = ",".join((["SELECT", "A", "SELECT", "SELECT"] if face == "DOWN" else [face, "A", "A", "A"]) + ["DOWN"] * 13)
         if buy:
             rel = rel[:-1] + f"_buy_{buy}/"
             keys = ",".join((["SELECT", "A", "SELECT", "SELECT"] if face == "DOWN" else [face, "A", "A", "A"])

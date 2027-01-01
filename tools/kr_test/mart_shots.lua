@@ -7,6 +7,13 @@ local GROUP, MAP = tonumber(os.getenv("GROUP")), tonumber(os.getenv("MAP"))
 local KEYS = {}
 for k in os.getenv("KEYS"):gmatch("[^,]+") do KEYS[#KEYS + 1] = k end
 local K = C.GBA_KEY
+-- coins.py용: COINS·MONEY(도착 뒤 넣을 동전·돈), POKE("키번호:주소=값;…" — 그 키를 누른 뒤로 매 프레임 쓴다), 키 "-"는 쉬기.
+-- 키마다 그 직전의 돈·동전·화면 글자 칸(C3A0~)을 OUT/state.txt에 한 줄씩 적는다
+local COINS, MONEY = tonumber(os.getenv("COINS") or ""), tonumber(os.getenv("MONEY") or "")
+local POKE = {}
+for k, a, v in (os.getenv("POKE") or ""):gmatch("(%d+):(%x+)=(%x+)") do POKE[#POKE + 1] = { tonumber(k), tonumber(a, 16), tonumber(v, 16) } end
+local function rd(a, n) local v = 0; for i = 0, n - 1 do v = v * 256 + emu:read8(a + i) end; return v end
+local function wr(a, n, v) for i = n - 1, 0, -1 do emu:write8(a + i, v % 256); v = v // 256 end end
 local arrived, there, n = nil, nil, 0
 local held = {}
 local M = 0xDB27                                   -- 한국어판 wPartyMon1
@@ -55,9 +62,20 @@ callbacks:add("frame", function()
     lg:write(string.format("group=%d map=%d x=%d y=%d"..string.char(10), emu:read8(0xDAFD), emu:read8(0xDAFE), emu:read8(0xDB00), emu:read8(0xDAFF)))
     lg:close()
   end
+  if u == 100 and COINS then
+    emu:write8(0xD694, 4); emu:write8(0xD698, 0x36); emu:write8(0xD699, 0xFF)                      -- 동전케이스
+    wr(0xD62D, 2, COINS); wr(0xD626, 3, MONEY)
+  end
+  for _, p in ipairs(POKE) do if u >= 160 + 70 * (p[1] - 1) then emu:write8(p[2], p[3]) end end
   if u >= 160 and (u - 160) % 70 == 0 then
     local k = KEYS[(u - 160) // 70 + 1]
-    if k then press(k, f, 6) elseif u > 160 + 70 * #KEYS + 60 then
+    if COINS then
+      local lg, s = io.open(OUT .. "state.txt", "a"), {}
+      for i = 0, 359 do s[#s + 1] = string.format("%02x", emu:read8(0xC3A0 + i)) end
+      lg:write(string.format("%d %s %d %d %s"..string.char(10), (u - 160) // 70 + 1, k or "END", rd(0xD62D, 2), rd(0xD626, 3), table.concat(s)))
+      lg:close()
+    end
+    if k == "-" then elseif k then press(k, f, 6) elseif u > 160 + 70 * #KEYS + 60 then
       local items, tms = tonumber(os.getenv("ITEMS") or "", 16), tonumber(os.getenv("TMS") or "", 16)
       if items then                                  -- 산 뒤 가방: 도구 주머니(번호:개수 …)와 기술머신 개수(TM01~TM50)
         local lg = io.open(OUT .. "bag.txt", "w")
